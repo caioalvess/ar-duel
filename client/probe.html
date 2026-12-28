@@ -1,0 +1,146 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AR Duel — o que este aparelho sabe fazer</title>
+
+<!--
+  What this is for.
+
+  Real surface detection on the web means WebXR: an immersive-ar session
+  with the hit-test feature, which runs the phone's own AR stack (ARCore on
+  Android) and reports planes it has actually found in the room. It also
+  hands over the true camera projection matrix, which would end the guess
+  the game currently makes about the lens field of view.
+
+  The catch is that it does not exist everywhere, and the difference
+  decides which of two very different implementations is worth building.
+  Rather than build the wrong one, this asks the phone.
+
+  Nothing here is part of the game. Open it, read it, close it.
+-->
+
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0;
+    padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+    background: #0b0a09;
+    color: #e8e8ea;
+    font: 15px/1.55 system-ui, sans-serif;
+  }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: #9a9a9e; font-size: 13px; }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid #26262a;
+  }
+  .k { color: #9a9a9e; }
+  .v { text-align: right; font-weight: 600; word-break: break-word; }
+  .yes { color: #4bd16a; }
+  .no { color: #ff5a4a; }
+  .meh { color: #e8c33a; }
+  pre {
+    margin: 18px 0 0;
+    padding: 12px;
+    background: #141418;
+    border-radius: 6px;
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: #b9b9bd;
+  }
+  button {
+    margin-top: 18px;
+    width: 100%;
+    min-height: 48px;
+    border: 1px solid #3a3a40;
+    border-radius: 6px;
+    background: #1a1a1f;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+</style>
+
+<h1>O que este aparelho sabe fazer</h1>
+<p class="sub">Para decidir como os monstros vão achar o chão e os móveis.</p>
+
+<div id="out"></div>
+<pre id="raw"></pre>
+<button id="copy" type="button">Copiar tudo</button>
+
+<script type="module">
+const out = document.getElementById('out');
+const lines = [];
+
+function row(k, v, cls) {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = `<span class="k"></span><span class="v ${cls || ''}"></span>`;
+  d.children[0].textContent = k;
+  d.children[1].textContent = v;
+  out.append(d);
+  lines.push(`${k}: ${v}`);
+}
+
+const ok = (b) => (b ? 'yes' : 'no');
+
+row('Aparelho', navigator.userAgent.slice(0, 64) + '…');
+row('Núcleos', String(navigator.hardwareConcurrency || '?'));
+row('Pixel ratio', String(window.devicePixelRatio || 1));
+row('Tela', `${window.innerWidth} x ${window.innerHeight}`);
+row('HTTPS', String(window.isSecureContext), ok(window.isSecureContext));
+
+// ---- WebXR, which is the whole question
+const hasXR = 'xr' in navigator;
+row('navigator.xr', hasXR ? 'existe' : 'não existe', ok(hasXR));
+
+if (hasXR) {
+  for (const mode of ['immersive-ar', 'immersive-vr']) {
+    try {
+      const sup = await navigator.xr.isSessionSupported(mode);
+      row(mode, sup ? 'suportado' : 'não', ok(sup));
+    } catch (e) {
+      row(mode, 'erro: ' + e.name, 'no');
+    }
+  }
+}
+
+// ---- the camera, and what it will tell us about itself
+try {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: 'environment' } },
+  });
+  const track = stream.getVideoTracks()[0];
+  const st = track.getSettings?.() || {};
+  const caps = track.getCapabilities?.() || {};
+  row('Câmera', `${st.width}x${st.height} @ ${Math.round(st.frameRate || 0)}fps`, 'yes');
+  row('Zoom óptico', caps.zoom ? `${caps.zoom.min}–${caps.zoom.max}` : 'não expõe', caps.zoom ? 'yes' : 'meh');
+  row('Foco', caps.focusMode ? caps.focusMode.join(', ') : 'não expõe', 'meh');
+  row('Lanterna', caps.torch ? 'sim' : 'não expõe', caps.torch ? 'yes' : 'meh');
+  lines.push('capabilities: ' + JSON.stringify(caps));
+  track.stop();
+} catch (e) {
+  row('Câmera', 'negada ou indisponível (' + e.name + ')', 'no');
+}
+
+// ---- the sensors the floor already depends on
+const needsAsk = typeof DeviceOrientationEvent !== 'undefined'
+  && typeof DeviceOrientationEvent.requestPermission === 'function';
+row('Giroscópio', needsAsk ? 'precisa de permissão (iOS)' : 'direto', needsAsk ? 'meh' : 'yes');
+row('DeviceMotion', typeof DeviceMotionEvent !== 'undefined' ? 'existe' : 'não', ok(typeof DeviceMotionEvent !== 'undefined'));
+
+document.getElementById('raw').textContent = lines.join('\n');
+document.getElementById('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'));
+    document.getElementById('copy').textContent = 'copiado';
+  } catch {
+    document.getElementById('copy').textContent = 'selecione o texto acima e copie';
+  }
+});
+</script>

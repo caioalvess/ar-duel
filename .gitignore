@@ -1,0 +1,11 @@
+node_modules/
+tools/bin/
+.playwright-cli/
+shot-*.png
+final-*.png
+cross*.png
+*.log
+
+# sobras de captura de tela na raiz
+/left.png
+/right.png
