@@ -450,6 +450,10 @@ esfria o iPhone só o iPhone diz. O que mudou:
 - A detecção roda num **Web Worker**, e é um worker clássico de propósito: o
   MediaPipe carrega o WebAssembly com `importScripts`, que não existe dentro de
   um module worker e falha lá com "ModuleFactory not set".
+- **O canvas do MediaPipe é entregue, nunca escolhido por ele.** Sem um, ele decide
+  pelo nome do navegador: no iPhone só confia no Safari 17 em diante, e no Chrome, no
+  Firefox e no app do Google procura um `document`, que não existe num worker. O
+  leitor não ligava, e recarregar dava sempre no mesmo.
 - O quadro vai como `ImageBitmap` transferível, que é um handle de GPU e não
   uma cópia de pixels. O loop de render nunca espera pela detecção.
 - O quadro inteiro vai ao modelo, com faixas pretas completando o quadrado.

@@ -94,7 +94,7 @@ export class PeopleTracker {
   }
 
   static supported() {
-    return typeof Worker !== 'undefined' && typeof createImageBitmap === 'function';
+    return typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined';
   }
 
   start() {

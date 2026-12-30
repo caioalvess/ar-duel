@@ -48,6 +48,10 @@ async function boot() {
           modelAssetPath: new URL('../vendor/mp/pose-lite.task', here).href,
           delegate: plan.delegate,
         },
+        // Handed over, or it picks one by the browser's name: on an iPhone it
+        // trusts nobody but Safari, and for Chrome, Firefox and Google it goes
+        // looking for a `document`, which a worker does not have.
+        canvas: new OffscreenCanvas(1, 1),
         runningMode: 'VIDEO',
         numPoses: set,
         // Low on purpose. Someone half out of frame, or turned away, is still
