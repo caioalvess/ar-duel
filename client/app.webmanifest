@@ -1,13 +1,24 @@
 {
-  "name": "AR Duel",
-  "short_name": "AR Duel",
-  "description": "Arena shooter atraves da camera do celular",
+  "name": "PXL DUEL",
+  "short_name": "PXL DUEL",
+  "description": "A sua sala vira o campo de batalha: invasão de monstros ou duelo de 2 a 8 pessoas.",
+  "lang": "pt-BR",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "any",
-  "background_color": "#0a0a0a",
-  "theme_color": "#0a0a0a",
+  "background_color": "#1b1033",
+  "theme_color": "#1b1033",
   "icons": [
-    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
   ]
 }

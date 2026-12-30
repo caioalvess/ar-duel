@@ -131,7 +131,23 @@ export function buildBody(lm) {
   if (!capsules.length && !head) return null;
 
   const box = boundsOf(capsules, head);
-  return { capsules, head, scale, box, shoulderMid };
+  return { capsules, head, scale, box, shoulderMid, turned: turnOf(lm, scale, shoulderMid) };
+}
+
+/**
+ * Which way they are facing, in degrees: 0 for straight at the camera, 180
+ * for away from it, and positive for turned toward the right of the picture.
+ *
+ * Rough, and it only has to be: it is how the server tells three people
+ * apart, by asking whose phone was pointing that way. Somebody facing you has
+ * their left shoulder on YOUR right, and somebody with their back to you has
+ * not, so the shoulders give front from back and how far round; the nose,
+ * which leads the turn, gives the side.
+ */
+function turnOf(lm, scale, shoulderMid) {
+  const across = Math.max(-1, Math.min(1, (lm[SHOULDER_L].x - lm[SHOULDER_R].x) / scale));
+  const side = lm[NOSE].x < shoulderMid.x ? -1 : 1;
+  return (side * Math.acos(across) * 180) / Math.PI;
 }
 
 function boundsOf(capsules, head) {

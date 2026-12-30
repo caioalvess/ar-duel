@@ -35,10 +35,11 @@ export class Look {
     this._manualYaw = 0;
     this._manualPitch = 0;
 
-    // Absolute compass bearing, when the device offers one. Only used to tell
-    // a victim which way a shot came from; nothing about aiming depends on it,
-    // which is just as well because magnetic north drifts indoors.
-    this.heading = null;
+    // Absolute compass bearing of the top of the phone, when the device offers
+    // one. It tells a victim which way a shot came from and the server which of
+    // several people was hit; nothing about aiming depends on it, which is just
+    // as well because magnetic north drifts indoors.
+    this._compass = null;
 
     this._euler = new Euler();
     this._raw = new Quaternion();
@@ -48,6 +49,19 @@ export class Look {
     this._onOrient = this._onOrient.bind(this);
     this._onAbsolute = this._onAbsolute.bind(this);
     this._onScreen = this._onScreen.bind(this);
+  }
+
+  /**
+   * Which way the camera is pointing, in compass degrees, or null.
+   *
+   * A compass answers for the top of the phone. Upright, that is as good as
+   * the camera. Lying down the top points off to one side, a quarter of a turn
+   * away, and to the other side for whoever holds it the other way up: three
+   * people in one room would have had three different norths.
+   */
+  get heading() {
+    if (this._compass === null) return null;
+    return (this._compass + this._screen * MathUtils.RAD2DEG + 360) % 360;
   }
 
   // ------------------------------------------------------------- sensors
@@ -105,16 +119,16 @@ export class Look {
   }
 
   _onAbsolute(e) {
-    if (typeof e.alpha === 'number') this.heading = (360 - e.alpha) % 360;
+    if (typeof e.alpha === 'number') this._compass = (360 - e.alpha) % 360;
   }
 
   _onOrient(e) {
     if (e.alpha === null && e.beta === null && e.gamma === null) return;
     // iOS exposes a true compass bearing directly; Android reports it through
     // the absolute event instead.
-    if (typeof e.webkitCompassHeading === 'number') this.heading = e.webkitCompassHeading;
-    else if (e.absolute && typeof e.alpha === 'number' && this.heading === null) {
-      this.heading = (360 - e.alpha) % 360;
+    if (typeof e.webkitCompassHeading === 'number') this._compass = e.webkitCompassHeading;
+    else if (e.absolute && typeof e.alpha === 'number' && this._compass === null) {
+      this._compass = (360 - e.alpha) % 360;
     }
     this._alpha = (e.alpha || 0) * MathUtils.DEG2RAD;
     this._beta = (e.beta || 0) * MathUtils.DEG2RAD;
@@ -159,6 +173,15 @@ export class Look {
 
     if (this.smoothing > 0) this.quaternion.slerp(this._raw, 1 - this.smoothing);
     else this.quaternion.copy(this._raw);
+  }
+
+  /**
+   * Something measured along the phone's own sides, turned to lie along the
+   * room's. Its sides stay where they are when the page turns round on it, so
+   * that turn is taken back out first.
+   */
+  toRoom(v) {
+    return v.applyAxisAngle(ZEE, this._screen).applyQuaternion(this.quaternion);
   }
 
   /** Current heading in world space: 0 = looking down -Z. */

@@ -1,8 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { CONFIG } from '../shared/config.js';
-import { C2S, S2C, FLAG } from '../shared/protocol.js';
+import { C2S, S2C, FLAG, REPLACED } from '../shared/protocol.js';
 
 const P = CONFIG.player;
-const W = CONFIG.weapon;
 const GUNS = CONFIG.weapons;
 const DMG = CONFIG.doomDamage;
 const ADS = CONFIG.ads;
@@ -11,10 +11,6 @@ const TIC_MS = 1000 / 35;
 /** The weapon a player carries, with DOOM's numbers. */
 const gunOf = (p) => GUNS[p.weapon] || GUNS.pistol;
 
-/**
- * One DOOM hitscan roll: 5 * (1 + random%3), so 5, 10 or 15.
- * This is `damage = 5*(P_Random()%3+1)` from P_GunShot, unchanged.
- */
 /**
  * One projectile's worth of damage, on whichever table this weapon rolls.
  *
@@ -64,13 +60,18 @@ const TICK_MS = 1000 / CONFIG.tickRate;
 const fireGraceOf = (gun) => Math.max(40, gun.fireTics * TIC_MS * 0.45);
 const RELOAD_GRACE_MS = 120;
 
-const NAMES = ['Red', 'Blue', 'Green', 'Amber', 'Violet', 'Cyan', 'Rose', 'Lime'];
-const HUES = [0, 210, 130, 38, 275, 185, 325, 95];
+/** For whoever goes in without typing one. The number is the seat they took. */
+const nameFor = (slot) => `Jogador ${slot + 1}`;
 
 let nextId = 1;
 
 /**
  * A match between people standing in the same real room.
+ *
+ * Up to eight of them, who come and go: the match has no start of its own,
+ * it is whoever is in it at the time. Turning up puts you in the ROOM, where
+ * the others see your name; going in puts you in the MATCH, and nothing here
+ * can touch you before that.
  *
  * There are no positions here. The server cannot know where anyone physically
  * is, and it does not need to: the shooter's phone sees a person in the
@@ -83,6 +84,8 @@ export class Room {
     this.name = name;
     this.players = new Map();
     this.bySlot = new Map();
+    /** The scores of whoever lost the line in the middle of a match, by key. */
+    this.away = new Map();
     this.timer = setInterval(() => this.step(), TICK_MS);
     this.pingTimer = setInterval(() => this.sendPings(), 1000);
   }
@@ -93,15 +96,19 @@ export class Room {
 
   // ------------------------------------------------------------- lifecycle
 
-  add(ws) {
+  /** @param {string} [key] the one this phone was given last time */
+  add(ws, key) {
+    const back = this.takeBack(key);
     const id = nextId++;
-    const slot = this.freeSlot();
+    const slot = back && !this.bySlot.has(back.slot) ? back.slot : this.freeSlot();
     const p = {
       id,
+      key: randomUUID(),
       ws,
       slot,
-      name: NAMES[slot % NAMES.length] + '-' + id,
-      hue: HUES[slot % HUES.length],
+      name: nameFor(slot),
+      /** In the match, and not only in the room. */
+      playing: false,
       hp: P.maxHp,
       alive: true,
       weapon: 'pistol',
@@ -110,8 +117,10 @@ export class Room {
       nextShotAt: 0,
       canRespawnAt: 0,
       invulnUntil: 0,
-      kills: 0,
-      deaths: 0,
+      kills: back ? back.kills : 0,
+      deaths: back ? back.deaths : 0,
+      /** Going in before this does not start the score again. */
+      keptUntil: back ? back.until : 0,
       rtt: 80,
       heading: null,        // compass degrees, for the damage direction cue
     };
@@ -121,24 +130,94 @@ export class Room {
     this.send(p, {
       t: S2C.WELCOME,
       id,
+      key: p.key,
       now: Date.now(),
       cfg: CONFIG,
       you: this.pub(p),
       players: [...this.players.values()].map((o) => this.pub(o)),
     });
-    this.broadcast({ t: S2C.JOINED, player: this.pub(p) }, p.id);
+    this.broadcast({ t: S2C.PLAYER, player: this.pub(p) }, p.id);
     return p;
   }
 
-  remove(id) {
-    const p = this.players.get(id);
-    if (!p) return;
-    this.players.delete(id);
-    if (this.bySlot.get(p.slot) === p) this.bySlot.delete(p.slot);
-    this.broadcast({ t: S2C.LEFT, id });
+  /** Is there a place here for whoever holds this key? */
+  knows(key) {
+    return this.holds(key) || (this.away.has(key) && this.size < P.maxPlayers);
   }
 
-  /** Slots only pick the player's name and colour now. */
+  /** The player with this key, if they are still here as far as we can tell. */
+  holds(key) {
+    for (const p of this.players.values()) if (p.key === key) return p;
+    return null;
+  }
+
+  /**
+   * The score somebody left behind when their line dropped.
+   *
+   * A line that is cut is only missed when it fails to answer, up to sixteen
+   * seconds later. A phone is back long before that, and until then there
+   * would be two of it in the match: one of them is nobody, and takes shots
+   * that were meant for the other.
+   */
+  takeBack(key) {
+    const now = Date.now();
+    for (const [k, score] of this.away) if (now >= score.until) this.away.delete(k);
+    if (!key) return null;
+    const ghost = this.holds(key);
+    if (ghost) {
+      this.remove(ghost.id);
+      ghost.ws.close(REPLACED);
+    }
+    const score = this.away.get(key) || null;
+    this.away.delete(key);
+    return score;
+  }
+
+  /**
+   * Into the match, with a clean sheet: full health, a full magazine, no
+   * score, and the same moment of grace that coming back from the dead gives.
+   * Whoever is back from a line that dropped gets all of it but the score,
+   * which is the one they had.
+   */
+  enter(p, weapon) {
+    const now = Date.now();
+    p.weapon = GUNS[weapon] ? weapon : 'pistol';
+    p.ammo = gunOf(p).mag;
+    p.reloadingUntil = 0;
+    p.nextShotAt = 0;
+    p.hp = P.maxHp;
+    p.alive = true;
+    if (now >= p.keptUntil) {
+      p.kills = 0;
+      p.deaths = 0;
+    }
+    p.keptUntil = 0;
+    p.invulnUntil = now + P.graceMs;
+    p.playing = true;
+    this.tellAmmo(p);
+    this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
+  }
+
+  /** Out of the match. Still in the room, so going back in is one press. */
+  leave(p) {
+    if (!p.playing) return;
+    p.playing = false;
+    this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
+  }
+
+  /** @returns {boolean} whether they were still here */
+  remove(id) {
+    const p = this.players.get(id);
+    if (!p) return false;
+    this.players.delete(id);
+    if (this.bySlot.get(p.slot) === p) this.bySlot.delete(p.slot);
+    const until = p.playing ? Date.now() + P.keepMs : p.keptUntil;
+    if (until > Date.now()) this.away.set(p.key, { slot: p.slot, kills: p.kills, deaths: p.deaths, until });
+    this.broadcast({ t: S2C.LEFT, id });
+    return true;
+  }
+
+  /** The lowest seat nobody is in. It only decides what you are called. */
   freeSlot() {
     for (let i = 0; i < P.maxPlayers; i++) if (!this.bySlot.has(i)) return i;
     return 0;
@@ -148,8 +227,8 @@ export class Room {
     return {
       id: p.id,
       name: p.name,
-      hue: p.hue,
       slot: p.slot,
+      playing: p.playing,
       hp: p.hp,
       kills: p.kills,
       deaths: p.deaths,
@@ -161,19 +240,19 @@ export class Room {
   onMessage(p, msg) {
     switch (msg.t) {
       case C2S.JOIN: {
-        if (GUNS[msg.w]) {
-          p.weapon = msg.w;
-          const gun = gunOf(p);
-          p.ammo = gun.mag;
-          this.send(p, { t: S2C.AMMO, ammo: p.ammo, reloadingUntil: p.reloadingUntil, mag: gun.mag });
-        }
-        const n = String(msg.name || '').trim().slice(0, 14);
-        if (n) {
-          p.name = n;
-          this.broadcast({ t: S2C.JOINED, player: this.pub(p) });
+        const name = String(msg.name || '').trim().slice(0, 14) || nameFor(p.slot);
+        if (name !== p.name) {
+          p.name = name;
+          this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
         }
         break;
       }
+      case C2S.ENTER:
+        this.enter(p, msg.w);
+        break;
+      case C2S.LEAVE:
+        this.leave(p);
+        break;
       case C2S.INPUT:
         if (Number.isFinite(msg.h)) p.heading = ((msg.h % 360) + 360) % 360;
         break;
@@ -195,24 +274,40 @@ export class Room {
   }
 
   /**
+   * What is in the magazine, and how long until it is full again. How long
+   * and not until when: a phone's clock can be minutes away from this one.
+   */
+  tellAmmo(p, ammo = p.ammo) {
+    this.send(p, { t: S2C.AMMO, ammo, reloadIn: Math.max(0, p.reloadingUntil - Date.now()) });
+  }
+
+  /** Everybody else in the match, standing or not. */
+  rivals(p) {
+    return [...this.players.values()].filter((o) => o.id !== p.id && o.playing);
+  }
+
+  /**
    * Who just got shot.
    *
    * The camera can tell that a person is in the crosshair, but not which
-   * person — faces and bodies are not labelled. With one opponent alive there
-   * is nothing to decide. With more, we fall back on the compass: whoever is
-   * facing back towards the shooter is the one most likely to be standing in
-   * front of them.
+   * person — faces and bodies are not labelled. With one opponent standing
+   * there is nothing to decide. With more, the compass decides: a phone is
+   * held in front of whoever is holding it, so the way a phone points is the
+   * way its player is facing, and the camera that fired saw which way the
+   * body in front of it was facing.
+   *
+   * `turned` is that, in degrees: 0 for square on to the shooter, 180 for the
+   * back. It used to be taken as 0 always, which was right for somebody
+   * shooting back and wrong for everybody else — with three in the room, hit
+   * the one with their back to you and it was the one facing you who fell.
    */
-  pickVictim(shooter) {
-    const alive = [];
-    for (const o of this.players.values()) {
-      if (o.id !== shooter.id && o.alive) alive.push(o);
-    }
+  pickVictim(shooter, turned = 0) {
+    const alive = this.rivals(shooter).filter((o) => o.alive);
     if (alive.length <= 1) return alive[0] || null;
     if (typeof shooter.heading !== 'number') return alive[0];
 
     // The shooter looks along H; someone facing them looks along H + 180.
-    const want = (shooter.heading + 180) % 360;
+    const want = (((shooter.heading + 180 - turned) % 360) + 360) % 360;
     let best = alive[0];
     let bestOff = Infinity;
     for (const o of alive) {
@@ -228,27 +323,43 @@ export class Room {
 
   /**
    * Come back where you are. There is no spawn point to send anyone to — the
-   * players are standing in a real room — so revival is on request, gated only
-   * by a short lock so that dying still registers.
+   * players are standing in a real room — so the time is served on the spot,
+   * and it takes a touch to end it.
    */
   onRespawn(p) {
     const now = Date.now();
-    if (p.alive || now < p.canRespawnAt) return;
+    if (!p.playing || p.alive || now < p.canRespawnAt) return;
     p.alive = true;
     p.hp = P.maxHp;
     p.ammo = gunOf(p).mag;
     p.reloadingUntil = 0;
-    p.invulnUntil = now + 2000;   // a moment to get your bearings
+    p.invulnUntil = now + P.graceMs;
     this.broadcast({ t: S2C.SPAWN, id: p.id, hp: p.hp });
+  }
+
+  /**
+   * A reload whose time is up is over, whether or not the loop has come
+   * round to notice.
+   *
+   * The loop runs ten times a second, so left to it the magazine filled up
+   * to a tenth of a second late — and a player holding the trigger fires on
+   * the very first millisecond. That shot found an empty gun and was thrown
+   * away, after every single reload.
+   */
+  settleReload(p, now, grace = 0) {
+    if (!p.reloadingUntil || now < p.reloadingUntil - grace) return false;
+    p.reloadingUntil = 0;
+    p.ammo = gunOf(p).mag;
+    return true;
   }
 
   onReload(p) {
     const now = Date.now();
     const gun = gunOf(p);
-    if (gun.infiniteAmmo) return;
-    if (!p.alive || p.ammo >= gun.mag || now < p.reloadingUntil) return;
+    if (gun.infiniteAmmo || gun.selfLoading) return;
+    if (!p.playing || !p.alive || p.ammo >= gun.mag || now < p.reloadingUntil) return;
     p.reloadingUntil = now + gun.reloadMs;
-    this.send(p, { t: S2C.AMMO, ammo: p.ammo, reloadingUntil: p.reloadingUntil });
+    this.tellAmmo(p);
   }
 
   /**
@@ -258,17 +369,20 @@ export class Room {
    */
   onFire(p, msg) {
     const now = Date.now();
-    if (!p.alive) return;
-    if (now < p.reloadingUntil - RELOAD_GRACE_MS) {
+    if (!p.playing || !p.alive) return;
+    this.settleReload(p, now, RELOAD_GRACE_MS);
+    if (p.reloadingUntil) {
       this.send(p, { t: S2C.NOHIT, why: 'reloading' });
       return;
     }
     const gun = gunOf(p);
     if (now < p.nextShotAt - fireGraceOf(gun)) return;
     // The chainsaw costs nothing to run, which is DOOM. What it costs is
-    // having to be close enough to touch somebody.
-    if (!gun.infiniteAmmo && p.ammo <= 0) {
-      this.send(p, { t: S2C.AMMO, ammo: 0, reloadingUntil: p.reloadingUntil });
+    // having to be close enough to touch somebody. And the super shotgun
+    // has always reloaded by the time its cadence lets it fire again.
+    const counts = !gun.infiniteAmmo && !gun.selfLoading;
+    if (counts && p.ammo <= 0) {
+      this.tellAmmo(p, 0);
       return;
     }
 
@@ -276,17 +390,16 @@ export class Room {
     // animation ran out, so the state table IS the cadence.
     const firstShot = now > p.nextShotAt + 400;
     p.nextShotAt = now + gun.fireTics * TIC_MS;
-    if (!gun.infiniteAmmo) {
+    if (counts) {
       p.ammo--;
-      this.send(p, { t: S2C.AMMO, ammo: p.ammo, reloadingUntil: p.reloadingUntil });
+      this.tellAmmo(p);
     }
 
     if (!msg.hit) return;          // the camera had nobody under the crosshair
 
-    const target = this.pickVictim(p);
+    const target = this.pickVictim(p, Number.isFinite(msg.f) ? msg.f : 0);
     if (!target) {
-      const downed = [...this.players.values()].some((o) => o.id !== p.id && !o.alive);
-      this.send(p, { t: S2C.NOHIT, why: downed ? 'down' : 'alone' });
+      this.send(p, { t: S2C.NOHIT, why: this.rivals(p).length ? 'down' : 'alone' });
       return;
     }
     if (now < target.invulnUntil) {
@@ -334,7 +447,7 @@ export class Room {
     if (target.hp <= 0) {
       target.alive = false;
       target.hp = 0;
-      target.canRespawnAt = now + P.respawnLockMs;
+      target.canRespawnAt = now + P.respawnMs;
       target.ammo = gunOf(target).mag;
       target.reloadingUntil = 0;
       target.deaths++;
@@ -343,7 +456,9 @@ export class Room {
         t: S2C.DIED,
         id: target.id,
         by: p.id,
-        canRespawnAt: target.canRespawnAt,
+        // How long, and not until when: a phone's clock and this one agree
+        // about how long five seconds is and about nothing else.
+        respawnIn: P.respawnMs,
         killerName: p.name,
         victimName: target.name,
       });
@@ -356,10 +471,8 @@ export class Room {
     const now = Date.now();
 
     for (const p of this.players.values()) {
-      if (p.reloadingUntil && now >= p.reloadingUntil) {
-        p.reloadingUntil = 0;
-        p.ammo = gunOf(p).mag;
-        this.send(p, { t: S2C.AMMO, ammo: p.ammo, reloadingUntil: 0 });
+      if (this.settleReload(p, now)) {
+        this.tellAmmo(p);
       }
     }
 
@@ -368,7 +481,8 @@ export class Room {
       let flags = 0;
       if (p.alive) flags |= FLAG.ALIVE;
       if (p.reloadingUntil) flags |= FLAG.RELOADING;
-      rows.push([p.id, p.hp, flags, p.kills]);
+      if (p.playing) flags |= FLAG.PLAYING;
+      rows.push([p.id, p.hp, flags, p.kills, p.deaths]);
     }
     if (rows.length) this.broadcast({ t: S2C.SNAPSHOT, now, p: rows });
   }

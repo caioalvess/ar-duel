@@ -82,7 +82,7 @@ function startTunnel() {
 function announce(url) {
   console.log('');
   console.log('  ------------------------------------------------------------');
-  console.log('   AR DUEL is live at:');
+  console.log('   PXL DUEL is live at:');
   console.log('');
   console.log('   ' + url);
   console.log('');

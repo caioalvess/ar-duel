@@ -1,0 +1,378 @@
+// The screens before, between and after the matches.
+//
+// Pictures and buttons, and nothing that decides anything: what follows what
+// is in flow.js. Each of these is told what to show and says what was
+// pressed.
+
+import { DOOM_WEAPONS } from './arsenal.js';
+import { INK, PRINT, canvasOf, dither, fitPrint, keep, picture, printed } from './ink.js';
+import { drawPortal } from './portal.js';
+import { ranked, scoreRow } from './hud.js';
+import { WEAPON_KEYS, shortName, weaponStats, withArticle } from './stats.js';
+import { onView, view } from './view.js';
+
+const el = (id) => document.getElementById(id);
+const NAMES = ['home', 'guns', 'lobby', 'pause', 'end'];
+
+/** Each weapon lying on the floor of the level, which is its portrait. */
+const LYING = {
+  pistol: 'pista0', shotgun: 'shota0', ssg: 'sgn2a0', chaingun: 'mguna0', plasma: 'plasa0', chainsaw: 'csawa0',
+};
+
+/** The portal on the first screen, in dots, and how often it turns. */
+const GATE = { rx: 39, ry: 57, ms: 80 };
+/** The larger of the two standing there, and of the six lying weapons: each
+ *  set is drawn to one scale, so a dot is the same size on all of them. */
+const STANDING_BOX = { w: 74, h: 66 };
+const LYING_BOX = { w: 51, h: 25 };
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+/** A flat ink, and a second one coming up through it from the bottom. */
+function rising(from, to, tall = 30, dot = 3) {
+  const c = canvasOf(8, tall);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = to;
+  for (let y = 0; y < tall; y++) {
+    for (let x = 0; x < 8; x++) if (y / tall > dither(x, y)) ctx.fillRect(x, y, 1, 1);
+  }
+  return `url(${c.toDataURL()}) bottom / ${8 * dot}px ${tall * dot}px repeat-x, ${from}`;
+}
+
+/** What each of the three on the first screen has on. */
+const SUITS = ['#ff6b5a', '#37b3a8', '#ffc14d'];
+
+/**
+ * Three of them and not one, because a duel is not always between two. The
+ * one on the left has turned round and is shooting at the others.
+ */
+function crowd(marine) {
+  const [left, right, front] = SUITS.map((suit) => printed(marine, { ...PRINT.monster, suit }));
+  const { w, h } = STANDING_BOX;
+  const c = canvasOf(w, h);
+  const ctx = c.getContext('2d');
+  const back = h - front.height - 8;
+  const draw = () => {
+    ctx.drawImage(right, w - right.width, back);
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.drawImage(left, -left.width, back);
+    ctx.restore();
+    ctx.drawImage(front, Math.round((w - front.width) / 2), h - front.height);
+  };
+  draw();
+  keep(c, draw);
+  return c;
+}
+
+export class Screens {
+  constructor() {
+    this.now = 'home';
+    this.weapon = 'pistol';
+    /** What the first screen's marks and the rest have been told to do. */
+    this.on = {
+      home: () => {}, back: () => {}, weapon: () => {}, gunsDone: () => {}, name: () => {},
+      swap: () => {}, enter: () => {}, resume: () => {}, leave: () => {}, again: () => {},
+      changeGun: () => {}, out: () => {},
+    };
+    this._prints = new Map();
+    this._gateAt = -Infinity;
+    this._gate = null;
+    this._busy = null;
+
+    document.documentElement.style.setProperty('--rising', rising(INK.hot, INK.paper));
+    this._bind();
+    onView(() => this.fit());
+  }
+
+  _bind() {
+    const press = (id, fn) => el(id).addEventListener('click', fn);
+    for (const mode of ['invasion', 'duel']) {
+      press(`go-${mode}`, () => {
+        // One shot picks one of them, and the other is not there after that.
+        if (document.querySelector('.mark.shot')) return;
+        el(`go-${mode}`).classList.add('shot');
+        this.on.home(mode === 'duel' ? 'pvp' : 'pve');
+      });
+    }
+    for (const b of document.querySelectorAll('[data-back]')) b.addEventListener('click', () => this.on.back());
+    press('gun-go', () => this.on.gunsDone());
+    press('lobby-swap', () => this.on.swap());
+    el('lobby-you').addEventListener('submit', (e) => { e.preventDefault(); el('name').blur(); this.on.enter(); });
+    el('name').addEventListener('change', () => this.on.name(el('name').value.trim()));
+    press('pause-on', () => this.on.resume());
+    press('pause-out', () => this.on.leave());
+    press('end-again', () => this.on.again());
+    press('end-gun', () => this.on.changeGun());
+    press('end-out', () => this.on.out());
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (this.now === 'pause') this.on.resume();
+      else if (this.now === 'guns' || this.now === 'lobby') this.on.back();
+    });
+  }
+
+  /** Everything the screens draw. One that is missing draws as nothing. */
+  async load() {
+    const load = async (key, file, dress) => {
+      this._prints.set(key, dress(await picture(`./assets/${file}.png`)));
+    };
+    await Promise.all([
+      load('imp', 'doom/mon/trooa1', (img) => printed(img, PRINT.monster)),
+      load('crowd', 'menu/playe2e8', crowd),
+      ...WEAPON_KEYS.map((key) => load(key, `menu/${LYING[key]}`, (img) => printed(img, PRINT.mine))),
+    ]);
+    el('gun-tabs').replaceChildren(...WEAPON_KEYS.map((key) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.weapon = key;
+      b.setAttribute('aria-label', DOOM_WEAPONS[key].label);
+      b.append(document.createElement('canvas'));
+      b.addEventListener('click', () => this.on.weapon(key));
+      return b;
+    }));
+    this.fit();
+    keep(el('home-imp'), () => this.fit());
+  }
+
+  /**
+   * Lay the next two screens out once, unseen. The first time is slow, with
+   * every size of the lettering to be worked out, and it would come right
+   * after the shot that opens them.
+   */
+  rehearse() {
+    if (this.now !== 'home') return;
+    for (const name of ['guns', 'lobby']) {
+      const screen = el(name);
+      screen.style.visibility = 'hidden';
+      screen.hidden = false;
+      screen.getBoundingClientRect();
+      screen.hidden = true;
+      screen.style.visibility = '';
+    }
+  }
+
+  // ----------------------------------------------------------------- moving
+
+  /**
+   * @param {string|null} name which one, or null for the match itself
+   */
+  show(name) {
+    const was = this.now;
+    this.now = name;
+    document.body.dataset.screen = name || 'match';
+    for (const n of NAMES) el(n).hidden = n !== name;
+    el('gun-title').hidden = name !== 'guns';
+    for (const m of document.querySelectorAll('.mark')) m.classList.remove('shot');
+    this.busy(null);
+    this.fit();
+    // Whoever is not using a finger is told where they are: the heading of
+    // the new screen, or the button the pause left them on.
+    if (was !== name && name) {
+      el(name).querySelector('h1, h2')?.focus({ preventScroll: true });
+    }
+  }
+
+  /** The button that was pressed is waiting for something. */
+  busy(text, id) {
+    if (this._busy) {
+      this._busy.button.disabled = false;
+      this._busy.button.textContent = this._busy.text;
+      this._busy = null;
+    }
+    if (!text) return;
+    const button = el(id);
+    this._busy = { button, text: button.textContent };
+    button.disabled = true;
+    button.textContent = text;
+  }
+
+  trouble(text) {
+    el('trouble').textContent = text || '';
+    el('trouble').hidden = !text;
+  }
+
+  /** Sizes that depend on what is showing and how large the screen is. */
+  fit() {
+    if (this.now === 'home') {
+      for (const key of ['imp', 'crowd']) {
+        const print = this._prints.get(key);
+        if (print) fitPrint(el(`home-${key}`), print, { as: STANDING_BOX });
+      }
+      this.placeGate();
+    }
+    if (this.now === 'guns') {
+      for (const b of el('gun-tabs').children) {
+        const on = b.dataset.weapon === this.weapon;
+        b.setAttribute('aria-pressed', String(on));
+        const print = this._prints.get(b.dataset.weapon);
+        if (print) fitPrint(b.firstElementChild, print, { inset: [8, 5], as: LYING_BOX });
+      }
+      this.fitTitle();
+    }
+    if (this.now === 'lobby') {
+      const print = this._prints.get(this.weapon);
+      if (print) fitPrint(el('lobby-gun'), print, { inset: [0, 3] });
+    }
+  }
+
+  // ------------------------------------------------------------------- home
+
+  /** The portal's dots are the size of the thing's that is coming out of it. */
+  placeGate() {
+    const c = el('home-portal');
+    const imp = el('home-imp');
+    const dot = parseFloat(imp.style.width) / (imp.width || 1);
+    if (!dot) return;
+    c.width = Math.ceil(GATE.rx * 3.1);
+    c.height = Math.ceil(GATE.ry * 2.5);
+    c.style.width = `${c.width * dot}px`;
+    c.style.height = `${c.height * dot}px`;
+    this._gateAt = -Infinity;
+  }
+
+  /** The one thing that moves on the first screen. */
+  update(now) {
+    if (this.now !== 'home') return;
+    if (now - this._gateAt < (calm.matches ? 1e9 : GATE.ms)) return;
+    // Shot, it is one white shape: there is nothing to see turning in it.
+    if (el('go-invasion').classList.contains('shot')) return;
+    this._gateAt = now;
+    const c = el('home-portal');
+    if (!c.width) return;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.clearRect(0, 0, c.width, c.height);
+    drawPortal(ctx, c.width / 2, c.height / 2, GATE.rx, GATE.ry, calm.matches ? 1.4 : now / 1000);
+  }
+
+  /** Where that portal stands on the page, for the light it throws. */
+  gate() {
+    if (this.now !== 'home') return null;
+    // It jumps when it is shot. The light it throws on the room does not:
+    // that is a picture of the whole wall, and takes a frame to draw.
+    if (this._gate && el('go-invasion').classList.contains('shot')) return this._gate;
+    const r = el('home-portal').getBoundingClientRect();
+    if (!r.width) return null;
+    this._gate = { x: r.left + r.width / 2, y: r.top + r.height / 2, rx: r.width / 3.1, ry: r.height / 2.5 };
+    return this._gate;
+  }
+
+  // ------------------------------------------------------------------- guns
+
+  setWeapon(key) {
+    this.weapon = key;
+    el('gun-stats').replaceChildren(...weaponStats(key).map(([value, words]) => {
+      const row = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = words;
+      dd.textContent = value;
+      row.append(dt, dd);
+      return row;
+    }));
+    el('gun-title').textContent = shortName(key);
+    el('lobby-gun').setAttribute('aria-label', `Sua arma: ${withArticle(key)}`);
+    this.fit();
+  }
+
+  setGunsButton(text) {
+    el('gun-go').textContent = text;
+  }
+
+  /** As wide as it can be, whatever the name: measured once, then scaled. */
+  fitTitle() {
+    const t = el('gun-title');
+    const wide = view.w > view.h;
+    t.style.fontSize = '100px';
+    const across = t.getBoundingClientRect().width || 1;
+    const most = view.w * (wide ? 0.54 : 0.93);
+    const tallest = view.h * (wide ? 0.4 : 0.13);
+    t.style.fontSize = `${Math.min((most / across) * 100, tallest)}px`;
+    // Upright the name is one of a stack. It gets the room the tallest of
+    // them needs, or the button under it would move from gun to gun.
+    document.documentElement.style.setProperty('--title', `${tallest * 0.78}px`);
+  }
+
+  // ------------------------------------------------------------------ lobby
+
+  setName(name) {
+    if (document.activeElement !== el('name')) el('name').value = name;
+  }
+
+  get name() {
+    return el('name').value.trim();
+  }
+
+  /** @param {string[]} rows ones and zeroes, or null when there is no code */
+  setCode(rows, address) {
+    const svg = el('lobby-qr').firstElementChild;
+    if (!rows) { svg.replaceChildren(); return; }
+    svg.setAttribute('viewBox', `0 0 ${rows.length} ${rows.length}`);
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', rows.map((row, y) => [...row]
+      .map((on, x) => (on === '1' ? `M${x} ${y}h1v1h-1z` : '')).join('')).join(''));
+    svg.replaceChildren(path);
+    svg.setAttribute('aria-label', `Código para outro celular entrar na sala: ${address}`);
+  }
+
+  /** @param {Map|null} players null while there is no line to the server */
+  setRoom(players, meId, seats) {
+    const list = players ? [...players.values()].sort((a, b) => a.slot - b.slot) : [];
+    const others = list.filter((p) => p.id !== meId);
+    el('lobby-who').querySelector('h2').textContent = !players ? 'Procurando a sala…'
+      : others.length ? `${list.length} na sala` : 'Chame a turma';
+    const taken = list.map((p) => {
+      const li = document.createElement('li');
+      li.classList.toggle('me', p.id === meId);
+      const name = document.createElement('span');
+      name.textContent = p.name;
+      li.append(name);
+      const note = p.id === meId ? 'você' : p.playing ? 'jogando' : '';
+      if (note) {
+        const i = document.createElement('i');
+        i.textContent = note;
+        li.append(i);
+      }
+      return li;
+    });
+    // The empty places too: it says how many can come without a word about it,
+    // and nothing on the sheet moves when somebody does.
+    const free = Array.from({ length: Math.max(0, seats - list.length) }, () => {
+      const li = document.createElement('li');
+      li.className = 'free';
+      li.setAttribute('aria-hidden', 'true');
+      return li;
+    });
+    el('lobby-who').querySelector('ol').replaceChildren(...taken, ...free);
+    const go = el('lobby-go');
+    if (this._busy?.button === go) return;
+    go.disabled = !players;
+    go.textContent = others.length ? 'Entrar no duelo' : 'Entrar e esperar';
+  }
+
+  // ---------------------------------------------------------- pause and end
+
+  setPause(mode) {
+    const duel = mode === 'pvp';
+    el('pause-title').textContent = duel ? 'Menu' : 'Pausa';
+    el('pause-note').textContent = duel ? 'O duelo não para: ainda podem te acertar.' : 'Os monstros esperam por você.';
+    el('pause').classList.toggle('duel', duel);
+    el('pause-score').hidden = !duel;
+  }
+
+  setRanking(id, players, meId) {
+    const list = ranked(players);
+    el(id).hidden = !list.length;
+    el(id).replaceChildren(...list.map((p, i) => scoreRow(i + 1, p.name, p.kills, p.id === meId)));
+  }
+
+  /** @param {{number: string, title: string, note: string, score?: object[], meId?: number}} r */
+  setEnd({ number, title, note, score = [], meId }) {
+    el('end-number').textContent = number;
+    el('end-number').dataset.long = String(number.length);
+    el('end').querySelector('h2').textContent = title;
+    el('end-note').textContent = note;
+    this.setRanking('end-score', score, meId);
+  }
+}

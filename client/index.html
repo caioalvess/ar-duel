@@ -2,20 +2,20 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<!-- Zoom is no longer locked document-wide. It was, to stop a stray pinch
-     dragging the aim mid-round, and that is a real problem — but the lock
-     applied to the menu too, which is now a screen of 7-pixel letters that
-     somebody may need to magnify before they can read it at all. The play
-     surface keeps `touch-action: none`, which is where the problem actually
-     was; the menu opts back in. -->
+<!-- Not locked against pinching: somebody may need a menu larger before they
+     can read it. The match itself is `touch-action: none`, which is where a
+     stray pinch would drag the aim. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0a0a0a">
+<meta name="theme-color" content="#1b1033">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>AR Duel</title>
+<meta name="description" content="A sua sala vira o campo de batalha: invasão de monstros ou duelo de 2 a 8 pessoas.">
+<title>PXL DUEL</title>
 <link rel="manifest" href="app.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preload" href="assets/fonts/handjet.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <script type="importmap">
 {
@@ -28,205 +28,159 @@
 }
 </script>
 </head>
-<body>
+<body data-screen="home">
 
+<!-- ------------------------------------------------------------ the room -->
 <video id="feed" playsinline autoplay muted aria-hidden="true"></video>
-<canvas id="gl"></canvas>
+<!-- What the menus stand in. Never there during a match: see room.js. -->
+<canvas id="room" aria-hidden="true"></canvas>
+<canvas id="gl" aria-hidden="true"></canvas>
 <!-- Blood is in the world, so it sits behind the weapon and in front of
      everything else: you see it on what you shot, not on your own gun. -->
 <canvas id="blood" aria-hidden="true"></canvas>
-<!-- The weapon, as a sprite. Above the camera feed, the 3D layer and the
-     blood, below the HUD, so the ammo counter lands on top of all of it. -->
+<!-- The name of the weapon being chosen stands behind the weapon. -->
+<p id="gun-title" aria-hidden="true" hidden></p>
+<!-- The weapon and the crosshair it points at, on one canvas so that they
+     agree to the pixel about where the middle is. -->
 <canvas id="gun2d" aria-hidden="true"></canvas>
 
-<!-- ------------------------------------------------------------- HUD -->
+<!-- ----------------------------------------------------------- the match -->
 <div id="hud" hidden>
-
-  <div id="crosshair">
-    <!-- Drawn twice: a wide black rim underneath, the bright ticks on top.
-         A blur-based shadow spreads the same ink over several pixels and is
-         simply not there against a sunlit wall; a hard outline always is. -->
-    <svg viewBox="0 0 100 100" aria-hidden="true">
-      <defs>
-        <g id="ch-ticks">
-          <line x1="50" y1="6"  x2="50" y2="24"></line>
-          <line x1="50" y1="76" x2="50" y2="94"></line>
-          <line x1="6"  y1="50" x2="24" y2="50"></line>
-          <line x1="76" y1="50" x2="94" y2="50"></line>
-        </g>
-      </defs>
-      <use href="#ch-ticks" class="rim"></use>
-      <use href="#ch-ticks" class="tick"></use>
-      <circle class="dot" cx="50" cy="50" r="4.4"></circle>
-    </svg>
-    <svg id="hitmarker" viewBox="0 0 100 100" aria-hidden="true">
-      <line x1="26" y1="26" x2="42" y2="42"></line>
-      <line x1="74" y1="26" x2="58" y2="42"></line>
-      <line x1="26" y1="74" x2="42" y2="58"></line>
-      <line x1="74" y1="74" x2="58" y2="58"></line>
-    </svg>
-  </div>
-
-  <div id="damage-flash"></div>
-  <div id="hurt-dir" aria-hidden="true"><i></i></div>
-  <!-- How much magnification the camera actually gave. Not the number that
-       was asked for: phones cap zoom at wildly different places and showing
-       the request would be a readout that lies. -->
-  <div id="ads-zoom" aria-hidden="true"></div>
-  <div id="markers"></div>
+  <h2 class="unseen">Partida</h2>
+  <div id="damage" aria-hidden="true"></div>
+  <div id="markers" aria-hidden="true"></div>
   <pre id="diag" hidden></pre>
 
-  <header id="top">
-    <!-- DOOM's status bar, down to the one piece that is actually read:
-         the big red digits. -->
-    <div id="vitals">
-      <div id="hp-digits" class="digits" aria-label="vida"></div>
-      <!-- Stamped under the number, the way STBAR labels its cells. Hidden
-           from the accessibility tree because the digits above already
-           carry the name; both would read it twice. -->
-      <b class="cell-label" aria-hidden="true">SAUDE</b>
-    </div>
-    <ol id="scoreboard"></ol>
-  </header>
+  <button id="trigger" class="fire" type="button" aria-label="Atirar"></button>
 
-  <!-- Silent while the link is healthy. It only appears when something is
-       actually wrong, because a permanent readout of numbers nobody acts on
-       is the loudest thing on a screen that is mostly live video. -->
-  <div id="link" role="status" aria-live="polite" hidden>
-    <span id="scan">--</span>
-    <span id="ping">--</span>
-    <span id="fps">--</span>
+  <!-- Along the top is what you read. One panel, and which one depends on what
+       is being played; and next to it, how much life there is. -->
+  <p id="wave" class="plate" hidden>Onda <b id="wave-n">1</b></p>
+  <ol id="score" class="plate" aria-label="Placar" hidden></ol>
+  <p id="life"><span class="unseen">Vida </span><b id="hp-text">100</b><i aria-hidden="true"></i></p>
+
+  <div id="news">
+    <div id="killfeed" aria-hidden="true"></div>
+    <p id="link" class="plate" role="status" hidden></p>
+    <p id="hint" class="plate" role="status" hidden></p>
   </div>
 
-  <div id="killfeed" aria-hidden="true"></div>
-
-  <div id="right-controls">
-    <!-- Above the trigger and inside the same cluster, so it mirrors with it
-         for a left-handed player without a second rule. A toggle and not a
-         hold: holding a second button while holding fire, on a phone you are
-         also walking with, needs a third thumb. Every mobile shooter that
-         ships hold-to-aim also ships a setting to turn it into a toggle. -->
-    <button id="btn-ads" type="button" aria-label="Mirar" aria-pressed="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="7"></circle>
-        <path d="M12 1v4M12 19v4M1 12h4M19 12h4"></path>
+  <div id="tools">
+    <button id="btn-ads" class="key" type="button" aria-label="Aproximar a mira" aria-pressed="false"><span>2,4×</span></button>
+    <!-- The arrow round the count is the magazine: see `setShots`. -->
+    <button id="btn-reload" class="key" type="button">
+      <svg viewBox="0 0 58 58" aria-hidden="true">
+        <path class="spent" d="M36.9 9.5A21 21 0 1 1 21.1 9.5"/>
+        <path id="shots-left" pathLength="100" d="M36.9 9.5A21 21 0 1 1 21.1 9.5"/>
+        <path class="head" d="M29.9 6.0L18.3 2.6 23.9 16.5z"/>
       </svg>
+      <span class="unseen">Recarregar. Tiros: </span><b id="shots-text"></b>
     </button>
-    <button id="btn-fire" type="button" aria-label="Atirar"></button>
   </div>
+  <!-- Only for a phone that cannot say which way it is pointing. There the
+       screen is what turns you, so the trigger has to be somewhere. -->
+  <button id="btn-fire" class="key fire" type="button">Fogo</button>
 
-  <!-- Reload lives under the other thumb. Stacked above the trigger, as it
-       was, reloading meant lifting the firing thumb off the trigger at the
-       exact moment you need it — and that thumb is the only one with a job,
-       since you move the player by walking. -->
-  <button id="btn-reload" type="button" aria-label="Recarregar">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+  <canvas id="curtain" aria-hidden="true" hidden></canvas>
+  <!-- The whole screen is the way back, and it only answers once the time
+       is up. -->
+  <button id="down" type="button" disabled hidden>
+    <span id="down-by"></span>
+    <b id="down-count" aria-hidden="true">5</b>
+    <strong id="down-go" hidden>Toque para voltar</strong>
   </button>
+  <p id="say" class="unseen" role="status"></p>
 
-  <div id="ammo">
-    <div class="count">
-      <span id="ammo-digits" class="digits" aria-label="municao"></span>
-      <b class="cell-label" aria-hidden="true">MUNICAO</b>
-    </div>
-    <em id="reload-hint">RECARREGAR</em>
-  </div>
-
-  <div id="dead-overlay" hidden>
-    <p id="dead-by">eliminado</p>
-    <button id="btn-respawn" type="button" disabled>VOLTAR</button>
-  </div>
-
-  <!-- Moved off the bottom corner, where it sat exactly under a resting
-       thumb and would mirror the whole control layout on an accidental tap
-       with no confirmation. -->
-  <button id="btn-hand" type="button" aria-label="Trocar a arma de mao">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8 3 12l4 4M17 8l4 4-4 4M3 12h18"/></svg>
+  <button id="btn-pause" class="key" type="button" aria-label="Pausar">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5v14M15.5 5v14"/></svg>
   </button>
-
 </div>
 
-<!-- --------------------------------------------------------- start screen -->
-<div id="start" data-step="title">
-  <div id="menu-bg" aria-hidden="true"></div>
-  <!-- DOOM's own fire routine, burning up from the floor. See fire.js. -->
-  <canvas id="menu-fire" aria-hidden="true"></canvas>
+<!-- ----------------------------------------------------------- the screens -->
+<main id="screens">
 
-  <!-- Step 1. The name, and one way in. -->
-  <section id="step-title" class="step">
-    <h1 id="brand" data-doom="AR DUEL" data-scale="5"></h1>
-    <ul class="menu">
-      <li><button type="button" data-go="name" data-doom="JOGAR" data-scale="3"></button></li>
-    </ul>
+  <!-- Two targets and a gun. Which one you shoot is what you play. -->
+  <section id="home" class="screen">
+    <h1 tabindex="-1" translate="no">PXL DUEL</h1>
+    <p class="plate" id="home-hint">Mire e atire</p>
+    <button class="mark" id="go-invasion" type="button">
+      <span class="art"><canvas id="home-portal" aria-hidden="true"></canvas><canvas id="home-imp" aria-hidden="true"></canvas></span>
+      <span class="tag"><b>Invasão</b> <span>Só você e os monstros</span></span>
+    </button>
+    <button class="mark" id="go-duel" type="button">
+      <span class="art"><canvas id="home-crowd" aria-hidden="true"></canvas></span>
+      <span class="tag"><b>Duelo</b> <span>De 2 a 8 na mesma sala</span></span>
+    </button>
   </section>
 
-  <!-- Step 2. The input is real and focusable; the DOOM lettering beside it
-       is its reflection. See menu.js for why it is done that way round. -->
-  <section id="step-name" class="step" hidden>
-    <i class="hazard" aria-hidden="true"></i>
-    <b class="tag" aria-hidden="true">PASSO 01 / IDENTIFICACAO</b>
-    <h2 data-doom="SEU NOME" data-scale="3"></h2>
-    <div id="name-field">
-      <label for="name-input" class="visually-hidden">Seu nome no jogo, até 14 letras</label>
-      <input id="name-input" name="playerName" type="text" maxlength="14" autocomplete="nickname"
-             autocapitalize="characters" spellcheck="false" enterkeyhint="next">
-      <div id="name-render" aria-hidden="true"></div>
+  <section id="guns" class="screen" hidden>
+    <button class="key back" type="button" aria-label="Voltar" data-back>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+    </button>
+    <h2 class="unseen" tabindex="-1">Escolha a arma</h2>
+    <div id="gun-tabs" role="group" aria-label="Armas"></div>
+    <dl id="gun-stats" aria-live="polite"></dl>
+    <button class="go" id="gun-go" type="button">Jogar</button>
+  </section>
+
+  <!-- Everybody who is going to play, before anybody is a target. -->
+  <section id="lobby" class="screen" hidden>
+    <button class="key back" type="button" aria-label="Voltar" data-back>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+    </button>
+    <div class="sheet">
+      <div id="lobby-qr">
+        <svg role="img" aria-label="Código para outro celular entrar na sala"></svg>
+        <p>Aponte a câmera do outro celular</p>
+      </div>
+      <div id="lobby-who">
+        <h2 tabindex="-1">Chame a turma</h2>
+        <ol aria-label="Quem está na sala"></ol>
+      </div>
+      <form id="lobby-you">
+        <label for="name">Seu nome</label>
+        <input id="name" name="name" type="text" maxlength="14" autocomplete="nickname"
+               autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="Jogador">
+        <div class="weapon">
+          <span class="held"><canvas id="lobby-gun" role="img"></canvas></span>
+          <button class="small" id="lobby-swap" type="button">Trocar arma</button>
+        </div>
+        <button class="go" id="lobby-go" type="submit">Entrar no duelo</button>
+      </form>
     </div>
-    <ul class="menu">
-      <li><button type="button" data-go="mode" data-doom="CONTINUAR" data-scale="3"></button></li>
-      <li><button type="button" class="ghost" data-go="title" data-doom="VOLTAR" data-scale="2"></button></li>
-    </ul>
   </section>
 
-  <!-- Step 3. Two ways to play. A list and not a carousel: the carousel
-       earns its place when there are six of something and you need to see
-       them side by side, and two options read faster stacked. -->
-  <section id="step-mode" class="step" hidden>
-    <i class="hazard" aria-hidden="true"></i>
-    <b class="tag" aria-hidden="true">PASSO 02 / OPERACAO</b>
-    <h2 data-doom="MODO" data-scale="3"></h2>
-    <ul class="menu modes">
-      <li>
-        <button type="button" data-mode="pvp" data-doom="DUELO" data-scale="3"></button>
-        <p>Dois celulares na mesma sala. A camera encontra a outra pessoa.</p>
-      </li>
-      <li>
-        <button type="button" data-mode="pve" data-doom="INVASAO" data-scale="3"></button>
-        <p>Sozinho. Os monstros do DOOM entram na sua sala e vem andando.</p>
-      </li>
-    </ul>
-    <ul class="menu">
-      <li><button type="button" class="ghost" data-go="name" data-doom="VOLTAR" data-scale="2"></button></li>
-    </ul>
-  </section>
-
-  <!-- Step 4. The cards are radios: the browser gives arrow-key movement, a
-       single tab stop for the group and the right thing to a screen reader,
-       none of which is worth reimplementing on top of divs. -->
-  <section id="step-gun" class="step" hidden>
-    <i class="hazard" aria-hidden="true"></i>
-    <b class="tag" aria-hidden="true">PASSO 03 / ARSENAL</b>
-    <h2 data-doom="ESCOLHA A ARMA" data-scale="3"></h2>
-    <!-- One weapon at a time, dragged sideways. A grid of six was three rows
-         tall and a paged grid still spent the height of two; this spends the
-         height of one, which matters because more steps are coming before
-         the match starts. Whatever is in the middle is what you take. -->
-    <div id="gun-carousel">
-      <div id="gun-cards" role="radiogroup" aria-label="Arma"></div>
+  <section id="pause" class="screen" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+    <div class="says">
+      <h2 id="pause-title" tabindex="-1">Pausa</h2>
+      <p id="pause-note"></p>
+      <ol id="pause-score" class="ranking" aria-label="Placar"></ol>
     </div>
-    <div id="gun-dots" aria-hidden="true"></div>
-    <!-- Empty until it has something to say. It carries the loading steps and
-         any failure, which is the only copy on these screens that earns its
-         place; a standing "tap to enter" only repeated the button. -->
-    <p id="start-status" role="status" aria-live="polite"></p>
-    <ul class="menu">
-      <li><button type="button" id="btn-start" data-doom="ENTRAR NA PARTIDA" data-scale="3"></button></li>
-      <li><button type="button" class="ghost" data-go="mode" data-doom="VOLTAR" data-scale="2"></button></li>
-    </ul>
+    <div class="does">
+      <button class="go" id="pause-on" type="button">Continuar</button>
+      <button class="second" id="btn-hand" type="button">Trocar de mão</button>
+      <button class="second" id="pause-out" type="button">Sair</button>
+    </div>
   </section>
-</div>
-</div>
 
-<div id="toast" role="status" aria-live="polite" hidden></div>
+  <section id="end" class="screen" hidden>
+    <b id="end-number" aria-hidden="true"></b>
+    <div class="says">
+      <h2 tabindex="-1"></h2>
+      <p id="end-note"></p>
+      <ol id="end-score" class="ranking" aria-label="Placar"></ol>
+      <div class="next">
+        <button class="go" id="end-again" type="button">Jogar de novo</button>
+        <button class="second" id="end-gun" type="button">Trocar arma</button>
+        <button class="second" id="end-out" type="button">Sair</button>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- What went wrong, over whatever screen it went wrong on. -->
+<p id="trouble" class="plate" role="alert" hidden></p>
 
 <script type="module" src="src/main.js"></script>
 </body>

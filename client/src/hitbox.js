@@ -1,5 +1,6 @@
 import { CONFIG } from '/shared/config.js';
 import { hitBody, bodyHeight } from './body.js';
+import { view } from './view.js';
 
 // Which part of a tracked person is under the crosshair.
 //
@@ -16,7 +17,7 @@ const V = CONFIG.vision;
  * One rule used twice, not two copies of one rule.
  */
 export function aimPadPx(body, sticky = false) {
-  const base = Math.min(window.innerWidth, window.innerHeight) * V.aimPadFrac;
+  const base = Math.min(view.w, view.h) * V.aimPadFrac;
   let pad = Math.max(V.aimPadMinPx, Math.min(V.aimPadMaxPx, base));
   if (sticky) pad *= V.stickyFactor;
   if (!body) return pad;

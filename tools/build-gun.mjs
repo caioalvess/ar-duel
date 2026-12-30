@@ -197,7 +197,7 @@ newNodes.push({
 });
 
 const json = {
-  asset: { version: '2.0', generator: 'ar-duel build-gun' },
+  asset: { version: '2.0', generator: 'pxl-duel build-gun' },
   scene: 0,
   scenes: [{ name: 'Scene', nodes: [newNodes.length - 1] }],
   nodes: newNodes,

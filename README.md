@@ -1,9 +1,13 @@
-# AR Duel
+# PXL DUEL
 
-Laser tag pela câmera do celular. Duas ou mais pessoas no mesmo lugar físico,
-andando com os próprios pés, apontando o celular uma para a outra e atirando.
-Quem abre o link entra na mesma partida, sem sala, sem código, sem login, e
-sem nada para imprimir, vestir ou configurar.
+A sua sala vira o campo de batalha, pela câmera do celular. São dois modos:
+
+- **Duelo**, de 2 a 8 pessoas no mesmo lugar, andando com os próprios pés e
+  atirando umas nas outras.
+- **Invasão**, sozinho, com os monstros do DOOM saindo de um portal na sua
+  parede.
+
+Sem login, sem instalar, e sem nada para imprimir, vestir ou configurar.
 
 ## Como jogar
 
@@ -12,16 +16,22 @@ npm install
 npm run dev
 ```
 
-O terminal mostra um QR code e um link HTTPS. Cada um abre no celular, aperta
-entrar, aponta na pessoa e atira.
+O terminal mostra um QR code e um link HTTPS. A tela de início já é o jogo: você
+escolhe o modo atirando nele. No duelo aparece um código na tela; os outros
+apontam a câmera para ele e caem na mesma sala.
 
 O link precisa ser HTTPS: navegador de celular não libera câmera nem sensores
-em HTTP. É para isso que serve o túnel.
+em HTTP. É para isso que serve o túnel. Pelo Wi-Fi, o certificado é o do
+`local-ip.sh`, que vale para qualquer endereço de rede de casa e que o celular já
+aceita. A chave dele é pública, então não serve para nada que tenha segredo.
+
+O computador é o servidor: se ele suspender, e fechar a tampa suspende, o jogo cai
+para todo mundo.
 
 | comando | para quê |
 | --- | --- |
 | `npm run dev` | servidor + túnel HTTPS público (o normal) |
-| `npm run lan` | HTTPS na rede local com certificado próprio — menos latência, o celular avisa do certificado |
+| `npm run lan` | HTTPS pelo Wi-Fi de casa, com QR no terminal. É o de menos atraso, e só abre para quem está no mesmo Wi-Fi |
 | `npm start` | HTTP puro, só serve para testar no PC |
 
 ## Como o jogo sabe que você acertou
@@ -121,10 +131,36 @@ Três coisas faziam um tiro legítimo sumir sem explicação:
 - **O servidor descartava em silêncio.** Adversário caído, acabou de voltar,
   recarregando — tudo era nada acontecendo. Cada caso agora diz o motivo.
 
+### Quem levou, com três ou mais
+
+A câmera sabe que há alguém na mira, não sabe quem. Com duas pessoas não há o que
+decidir. Com mais, quem decide é a bússola: o celular fica na frente de quem o
+segura, então para onde ele aponta é para onde a pessoa está virada. O detector
+diz se o corpo na mira está de frente, de lado ou de costas (`turned`, em
+`body.js`), e o servidor escolhe o vivo cujo rumo combina com isso
+(`pickVictim`).
+
+A bússola responde pelo **alto do celular**. Em pé isso é para onde a câmera
+olha; deitado é um quarto de volta para o lado, e é preciso somar o giro da tela
+(`look.heading`). Sem isso, três pessoas na sala tinham três nortes.
+
+É estimativa, e bússola dentro de casa desvia. Com duas pessoas é exato; com três
+ou mais, duas viradas para o mesmo lado podem ser trocadas.
+
 ### A mira
 
-Fica vermelha enquanto houver alguem sob ela, e nao pisca. Isso custou tres
-coisas:
+O DOOM de 1993 não tem mira. Os ports que acrescentam uma usam o "+" da
+fonte do próprio jogo, `STCFN043`, e é ele aqui. Ela é desenhada no mesmo
+canvas da arma, a partir do mesmo centro, então as duas não têm como
+discordar sobre onde é o meio. Nas espingardas entram dois colchetes, onde cai
+metade dos chumbos.
+
+Clara com uma linha escura em volta quando não há ninguém sob ela. Com alguém ali
+ela fica laranja, fecha um pouco e ganha um ponto no meio. É o único aviso que o
+jogo dá: nada é desenhado em cima da pessoa, e nada muda no que a câmera mostra.
+Esmaece quando a arma não pode atirar.
+
+E não pisca. Isso custou três coisas:
 
 - **Coyote de 220 ms.** O corpo some por uma leitura de vez em quando; manter
   a ultima mira boa por um instante cobre isso.
@@ -182,11 +218,49 @@ O primeiro acesso baixa cerca de **7 MB** comprimidos (runtime de visão e
 modelo), e depois fica em cache. O servidor comprime com gzip ao servir; sem
 isso seriam 18 MB.
 
-A análise custou 47 ms por quadro nesta máquina, a 21 Hz. Isso roda num worker,
-então o jogo fica a 60 fps e o gatilho não espera: quando você aperta, a
-leitura mais recente já está pronta. Uma leitura mais velha que 260 ms não vale
-como tiro — se você girar muito rápido e atirar no mesmo instante, o jogo
-prefere não acertar a acertar errado.
+A análise roda num worker, então o gatilho não espera por ela: quando você
+aperta, a leitura mais recente já está pronta. Uma leitura mais velha que 260 ms
+não vale como tiro — se você girar muito rápido e atirar no mesmo instante, o
+jogo prefere não acertar a acertar errado.
+
+**Ler é o que esquenta o celular, e celular quente é celular lento.** Num duelo
+de verdade, em 29/12/2026, um iPhone segurou 60 quadros por segundo durante uns
+três minutos, caiu para 45 e chegou a 20. Por isso o leitor:
+
+- tem um orçamento: uns 30% do tempo do aparelho (`vision.duty`). Leitura que
+  demora mais é seguida de um descanso maior, então duas pessoas na sala ou um
+  celular já quente não fazem ele trabalhar mais. Dá de 8 a 15 leituras por
+  segundo, e entre uma e outra quem carrega a mira é o giroscópio. No mesmo filme,
+  com o atraso do iPhone, com 16 ou 11 por segundo a mira fica travada na pessoa a
+  mesma fração do tempo;
+- num duelo de dois, procura **uma** pessoa e não duas. Procurando duas e achando
+  uma, ele varre o quadro inteiro de novo a cada leitura: 10,2 ms contra 5,2;
+- com ninguém na imagem há 0,8 s, lê 7 vezes por segundo em vez de 15. É o que
+  acontece na maior parte de um duelo: gente escondida e gente procurando;
+- descansa quando não serve para nada: com você caído, com todos os adversários
+  caídos, no menu e com a página escondida.
+
+Medido num iPhone em 30/12/2026: 23 ms por leitura procurando uma pessoa e uns 40
+procurando duas. A 12 leituras por segundo procurando duas eram uns 525 ms de cada
+segundo. No teste com esses mesmos tempos, hoje são 250 com uma e 330 com duas.
+
+**A primeira leitura não é como as outras.** Carregar o modelo leva um ou dois
+segundos. Prepará-lo no chip gráfico, num iPhone que nunca tinha aberto o jogo,
+levou dezoito, e isso só acontecia na primeira leitura, já dentro da partida:
+dezoito segundos atirando em alguém que não dava para acertar. Agora o worker
+ensaia na sala, antes de dizer que está pronto. Primeiro com uma pessoa
+desenhada em treze traços, porque metade do modelo só trabalha quando há alguém,
+e depois com ninguém. Quem apertar antes disso espera na porta, e não no meio do
+duelo. Se o leitor não ligar, a porta diz.
+
+**Procurar uma pessoa só tem uma armadilha: quem está no sofá.** O modelo segura
+a primeira que acha e não larga, e aí o outro jogador podia passar do lado dela a
+noite toda sem levar um tiro. Por isso, a cada segundo, ele olha uma vez com
+aquela pessoa pintada de preto (`_glance` em `people.js`). Se aparecer mais
+alguém, procura duas, e volta a procurar uma quando passam 8 segundos sem duas na
+imagem. Nunca faz isso com a mira em cima ou perto de
+quem ele já tem, e meio segundo depois de um tiro no vazio ele espia de novo. No
+teste com um curioso no canto e o adversário entrando, achou em 41 e 853 ms.
 
 ## O que é do jogo e o que é do mundo
 
@@ -206,9 +280,22 @@ placar, que são as coisas que a realidade não tem como acompanhar.
 ## Morte e volta
 
 Não existe ponto de respawn: as pessoas estão de pé numa sala de verdade. Quem
-morre vê a tela esmaecer e um botão **VOLTAR**, que revive ali mesmo. O botão
-fica travado por 1,2 s só para a morte registrar. São 2 s de invulnerabilidade
-ao voltar, para ninguém morrer no mesmo segundo.
+cai no duelo vê o próprio sangue descer pela tela, com o nome de quem derrubou e
+os segundos que faltam. Ele desce num passo constante, então o quanto ainda dá
+para ver da sala é o quanto falta (`client/src/curtain.js`, que é o `wipe_doMelt`
+do DOOM levando sangue em vez da fase).
+
+O que desce é uma figura, como no original: a textura `BFALL1`, que é a cachoeira
+de sangue das fases do inferno, nas três tintas da interface, e o `STFDEAD0`, a
+cara da barra de status no dia em que você morre. A figura é uma só, então o rosto
+aparece conforme o sangue passa por ele e derrete junto quando você volta. As duas
+saem do WAD com `python tools/wad-extract.py freedoom2.wad saida/ BFALL1 STFDEAD0`.
+
+Quando chega embaixo, **a tela inteira é o botão**: tocou, voltou, ali mesmo, com
+2 s de proteção. Quem não toca não volta, e o servidor recusa toque adiantado. O
+tempo é `player.respawnMs` em `shared/config.js`, hoje 5 s.
+
+Na invasão quem cai acabou, e a tela mostra até que onda chegou.
 
 Acerto confirmado dá o marcador de mira e **sangue**, que agora é o do DOOM e
 não mais o meu.
@@ -241,7 +328,13 @@ figuras desenhar.
 A peça que faz a queda funcionar é o chão. A gravidade do DOOM é uns 3,7g e o
 sangue despenca mesmo — mas ele **pousa** (`if (mo->z <= mo->floorz)`) e fica
 ali o resto do quadro. Sem chão ele caía 2513 px em dois terços de segundo e
-saía da tela antes do segundo quadro. Os pés do alvo são o chão.
+saía da tela antes do segundo quadro.
+
+Ele já foi desenhado em coordenada de tela, com os pés do alvo como chão, e era
+isso que o deixava parado no ar: o celular virava e o borrifo vinha junto, a mais
+de cem pixels de quem tinha sangrado. Hoje cada gota é um ponto da sala, em
+metros, solto onde o tiro pegou (`outThere`, em `main.js`: a mira mais a distância
+de quem estava nela) e projetado de novo a cada quadro. O chão é o `y = 0` dela.
 
 O rosto do marine também saiu do painel, e esse dói mais: é a coisa mais
 reconhecível da barra de status do DOOM, com cinco níveis de dano, uma careta
@@ -257,14 +350,17 @@ saturação rende de 7 a 10 dB em todos os efeitos com o pico ainda em 1.0.
 ## Controles
 
 - girar o celular: mira
-- arrastar na tela: mira também, e é o fallback se o sensor não liberar
-- botão vermelho: atira (segurando, atira em rajada)
-- botão de seta, canto de baixo do lado oposto ao gatilho: recarrega
-- botão de alvo, acima do gatilho: mira. Aproxima com o zoom da câmera, fecha
-  a mira e tira a arma da frente. É alternância, não segurar
-- botão das setas horizontais: troca a arma de mão, para canhoto. A preferência
-  fica salva e os controles de tiro atravessam junto
-- botão VOLTAR: aparece ao morrer, revive você onde está
+- tocar em qualquer lugar: atira. Segurando, atira em rajada
+- botão da mira: aproxima com o zoom da câmera, traz a arma até a altura do olho
+  e fecha o cone. É alternância, não segurar
+- botão de seta: recarrega. Pente vazio recarrega sozinho. Com a dupla e a
+  motosserra ele some, porque não há nada para recarregar à mão
+- pausa, no alto à direita: continuar, trocar de mão (para canhoto, fica salvo) e
+  sair. Na invasão os monstros param; no duelo não tem como parar os outros, e a
+  tela avisa
+- caiu no duelo: espera a contagem e toca na tela
+
+Celular sem giroscópio mira arrastando o dedo, e ganha um botão `Fogo`.
 
 No PC também roda, para depurar: clique captura o mouse, clique atira, R
 recarrega, Shift mira.
@@ -278,10 +374,21 @@ client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   detector.worker.js   detecção de pessoa, fora do thread de render
   people.js            recorta o quadro e conversa com o worker
   hitbox.js            caixa da pessoa -> zona atingida
-  doom-weapon.js       arma em sprite: estados e clarões
-  doom-text.js         texto nas letras do WAD
-  menu.js              título, nome, arma
+  arsenal.js           as seis armas como dado: quadros, tics, sons, recarga
+  doom-weapon.js       a arma na tela: máquina de estados e composição
+  crosshair.js         a mira, no mesmo canvas da arma
+  view.js              quanto da página está à mostra, e onde fica a mira
+  bolts.js             as bolas de plasma, voando até o ponto da mira
+  flow.js              o que vem depois do que: início, arma, sala, partida, fim
+  saved.js             o que o celular lembra: nome, arma e mão
+  screens.js           essas telas
+  hud.js               o que aparece durante a partida, por modo
+  ink.js               as cores da interface, e como cada figura é vestida
+  room.js              a sala ao entardecer que fica atrás dos menus
+  portal.js            por onde os monstros entram
+  curtain.js           o seu sangue, e a contagem para voltar
 tools/       dev.mjs sobe servidor + túnel + QR
+             check-arsenal.mjs confere arma, servidor, sprite e som
 ```
 
 **Quem decide o acerto é o servidor.** O celular do atirador só informa que
@@ -292,20 +399,102 @@ alvo vivo e invulnerabilidade de respawn antes de tirar vida de alguém.
 compensação de lag — a câmera já sabe onde todo mundo está. O que trafega é
 vida, munição, placar e os acertos.
 
+**Quem cai da rede volta com o placar.** Responder uma mensagem derruba a linha
+de um iPhone em uns dez segundos, e sair do Wi-Fi também. O servidor dá a cada
+celular uma chave só dele, que dura enquanto a aba existir, mesmo recarregando a
+página. Quem abre a linha com ela em até dois minutos (`player.keepMs`) recebe o
+placar que tinha, com vida cheia e a proteção de quem acabou de entrar. Sair pelo
+botão é sair: aí o placar acaba.
+
+A chave também tira da sala a versão antiga de quem voltou. O servidor leva até
+dezesseis segundos para notar que uma linha morreu, e até lá a mesma pessoa
+estava duas vezes na partida. Uma delas não era ninguém, e levava tiro que era da
+outra.
+
+Linha cortada nem sempre avisa: fora do Wi-Fi ela só fica muda. Com três segundos
+sem o servidor falar a tela diz `Sem conexão`, e com oito o celular abre outra.
+
 ### Desempenho
+
+O que o celular redesenha à toa também esquenta. Medido em 30/12/2026, antes e
+depois, em milissegundos de trabalho por segundo de jogo:
+
+| | antes | depois |
+| --- | --- | --- |
+| menu | 86 | 12 |
+| invasão, entre uma onda e outra | 165 | 44 |
+| invasão, lutando | 1855 | 1178 |
+| duelo, fora o leitor | 108 | 52 |
+| leitor, uma pessoa na imagem | 161 | 91 |
+| leitor, ninguém na imagem | 94 | 47 |
+
+Foi no PC: o leitor na placa de vídeo, e o resto desenhado pelo processador, onde o
+tempo é quantos pontos foram mexidos. Vale a proporção e não o número, e quanto isso
+esfria o iPhone só o iPhone diz. O que mudou:
+
+- **A arma só é pintada quando muda.** Eram 60 vezes por segundo no mesmo lugar.
+  `sheet.js` anota os traços do quadro e compara com os que já estão na tela, então
+  ninguém precisa lembrar de avisar que algo mudou.
+- **Camada vazia sai da tela.** A 3D no duelo e entre as ondas, a do sangue quando
+  está seca. Juntar uma camada vazia com a câmera custa o mesmo que uma cheia.
+- **A 3D vai a 30 por segundo com o celular parado e nada chegando em você**, que é
+  o ritmo da câmera. Virou o celular ou a bola entrou nos últimos dois metros,
+  volta a 60.
+- **Celular quente fica nos 30.** Página nenhuma sabe a temperatura, mas sabe que os
+  quadros atrasam: quatro segundos abaixo de 54 e vale até o fim da partida.
+  Repassado nas partidas gravadas, só ligaria nas que engasgaram.
+- **Em tela de três pontos por pixel, a 3D usa metade deles.** Dá exatamente dois
+  por dois, então a borda continua borda. Ampliado lado a lado não se vê diferença.
 
 - A detecção roda num **Web Worker**, e é um worker clássico de propósito: o
   MediaPipe carrega o WebAssembly com `importScripts`, que não existe dentro de
   um module worker e falha lá com "ModuleFactory not set".
 - O quadro vai como `ImageBitmap` transferível, que é um handle de GPU e não
   uma cópia de pixels. O loop de render nunca espera pela detecção.
-- Só um recorte quadrado do meio do quadro vai ao modelo. Recortar em vez de
-  espremer um quadro 16:9 mantém as pessoas na proporção certa, e o meio é
-  onde está a mira.
+- O quadro inteiro vai ao modelo, com faixas pretas completando o quadrado.
+  Recortar o meio jogava fora 44% da altura com o celular em pé, e quem estava
+  perto perdia a cabeça e os pés.
+- A câmera em 1080p é só nitidez: o leitor recebe 320 pontos de lado de qualquer
+  jeito. `?cam=720` pede a menor, para sentir no aparelho quanto ela esquenta.
+- Nos menus a câmera continua ligada de propósito. No iPhone, um minuto com ela
+  desligada e o Safari pede permissão de novo.
 - A câmera é um `<video>` atrás de um canvas transparente. Jogar o vídeo numa
   textura do three.js custaria um upload por frame.
 - Os sensores não fazem conta no evento: guardam o ângulo cru, e o quaternion é
   remontado uma vez por frame com o valor mais fresco.
+
+### Sair do Safari e voltar
+
+O iPhone toma de volta a parte gráfica de uma página que ninguém está olhando, e
+não avisa. Medido no aparelho, em 29/12/2026, depois de treze minutos em outro
+app, voltaram três coisas quebradas:
+
+- **O leitor de pessoas morria.** A imagem chegava vazia no worker, ele tropeçava
+  nela e a mira não achava mais ninguém até recarregar a página. Agora imagem
+  vazia é pulada, e quando a parte gráfica se perde o leitor começa de novo, com
+  modelo e tudo. Dois segundos, com o aviso de sempre.
+- **A câmera voltava em 144x192.** O iOS devolve a câmera sem as configurações.
+  `feed.sharpen()` pede de novo quando a imagem encolhe para menos de um quarto.
+- **Desenho guardado em canvas voltava apagado**, e aqui a arma, os monstros e os
+  menus inteiros são isso. Cada um diz a `keep()` como se refaz, a partir de algo
+  que não está num canvas.
+
+Para provar sem o aparelho: `bancada-visual/_mira_volta.js` apaga tudo, derruba o
+WebGL e encolhe a câmera de propósito, e compara a tela de antes com a de depois.
+
+### Um duelo sem ter com quem
+
+A bancada joga sozinha, com dois navegadores no chip gráfico de verdade, uma
+pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
+
+| script, em `bancada-visual` | o que prova |
+| --- | --- |
+| `_mira_dois.js` | um duelo inteiro: entrar, travar a mira, derrubar, renascer, os dois atirando juntos |
+| `_mira_queda.js linha` e `tela` | linha cortada, linha muda, página recarregada, menu e saída no meio |
+| `_mira_leitor.js` | quanto o leitor trabalha, quando descansa e o que diz quando emudece |
+| `_mira_trava.js` | se ler menos vezes custa alguma coisa à mira |
+| `_mira_porta.js` | a espera na porta: leitor lento, leitor que falha, desistir no meio |
+| `_mira_servidor.mjs` | as regras, direto no código do servidor e com o relógio na mão |
 
 ## Onde mexer
 
@@ -313,16 +502,21 @@ vida, munição, placar e os acertos.
 | --- | --- |
 | `shared/config.js` | dano, cadência, pente, vida, respawn, e a seção `vision` |
 | `vision.minHeightPx` | altura mínima na tela para um corpo valer como alvo |
-| `vision.aimPad` | folga lateral da mira, em fração da largura do corpo |
+| `vision.aimPadFrac` | folga da mira, em fração do lado curto da tela |
 | `vision.maxAgeMs` | quão velha uma leitura pode estar e ainda valer um tiro |
 | `client/src/hitbox.js` | onde ficam cabeça, tronco e pernas dentro da caixa |
 | `shared/config.js` → `weapons` | os tics, o pente e o chumbo de cada arma, direto do `info.c` |
-| `client/src/doom-weapon.js` | `DOOM_WEAPONS`: quadros, clarões, sons e cues por arma |
+| `client/src/monsters.js` | de onde cada monstro ataca (`hold`), quantos tiros por rajada (`shots`) e o descanso entre elas (`again`) |
+| `client/src/shots.js` | velocidade, pontaria e dano do que eles jogam (`KINDS`) |
+| `client/src/steps.js` | quanto vale o seu passo |
+| `client/src/arsenal.js` | `DOOM_WEAPONS`: quadros, tics, clarões, sons, recarga e o eixo do cano. Depois de mexer, `npm run check` |
+| `client/src/view.js` | o pedaço da página que está à mostra, a única medida de tela do jogo, e a altura da mira deitado (`EYE_WIDE`) |
+| `client/src/doom-weapon.js` | tamanho da arma em pé (`UPRIGHT_ZOOM`), folga entre ela e a mira deitado (`HIP_GAP`) e mirando (`SIGHT_GAP`), balanço |
 | `tools/wad-extract.py` | tira sprite do WAD **com os offsets**, que é o que faz tudo encaixar |
-| `tools/wad-menu.py` | tira a fonte, o slider e o flat de fundo |
 | `tools/wad-sfx.py` | converte som do WAD (formato DMX) pra WAV, sem os cliques |
-| `client/src/doom-text.js` | desenha texto com os glifos do WAD, sem perder a semântica |
-| `client/src/menu.js` | os três passos e as cartas de arma |
+| `client/src/ink.js` e o `:root` do `styles.css` | as cores. As regras estão no `DESIGN.md` |
+| `client/src/flow.js` | a ordem das telas |
+| `tools/make-icon.py` | redesenha o ícone nos dois formatos |
 | `client/src/audio.js` | sons, todos sintetizados, e o volume |
 
 Ver o que a câmera está enxergando: `?debug=1` na URL desenha uma caixa em
@@ -330,14 +524,8 @@ volta de cada pessoa detectada. Fica desligado no jogo porque a mira já muda
 de cor quando há alguém sob ela, e a caixa só atrapalharia a visão da pessoa
 em quem você está mirando.
 
-Trocar a arma na hora: `?gun=blaster-j` na URL. O kit tem 18 modelos em
-`assets-src/kenney-blaster/Models/GLB format/`.
-
-Ajustar a arma sem recarregar, pelo console:
-
-```js
-game.weapon.tune({ screenX: 0.5, screenY: -0.6, heightFrac: 0.5 })
-```
+Trocar a arma na hora: `?gun=plasma` na URL, com qualquer chave da tabela
+abaixo.
 
 Se a imagem inteira tremer (e não só a arma), é o sensor do aparelho:
 
@@ -347,7 +535,7 @@ game.look.smoothing = 0.35   // 0 = cru, responde na hora
 
 ## Seis armas, e a escolha fica salva
 
-A lista vive em `DOOM_WEAPONS`, em `client/src/doom-weapon.js`, e a tela
+A lista vive em `DOOM_WEAPONS`, em `client/src/arsenal.js`, e a tela
 inicial se monta a partir dela: radio de verdade por baixo, chip desenhado por
 cima, e a escolha vai pro `localStorage`. `?gun=NOME` na URL ganha da escolha
 salva, senão um link que nomeia arma carrega calado o que o celular escolheu
@@ -359,7 +547,7 @@ da última vez.
 | `shotgun` | espingarda | hitscan, 7 chumbos |
 | `ssg` | espingarda dupla | hitscan, 20 chumbos |
 | `chaingun` | metralhadora | hitscan |
-| `plasma` | rifle de plasma | hitscan |
+| `plasma` | rifle de plasma | projétil, dá para ver voando |
 | `chainsaw` | motosserra | corpo a corpo |
 
 O DOOM tem nove. As três que faltam são o soco, o lança-foguetes e a BFG9000.
@@ -371,118 +559,57 @@ foguete vira uma espingarda dupla mais lenta, que é perder a arma inteira.
 
 Cada entrada carrega a tabela de estados da arma — os quadros de tiro com
 seus tics, os quadros de clarão, o som do tiro e os sons de meio de sequência.
-Os sprites das seis são carregados de uma vez na entrada da partida.
+Só os sprites da arma escolhida são carregados, porque ela é uma só a partida
+inteira.
 
-### Auditoria do plasma e da motosserra
+`npm run check` cruza as três pontas que têm de concordar: a animação que o
+celular desenha, a cadência que o servidor aceita e os arquivos de sprite e
+som. Nada em tempo de execução reclama quando elas divergem. Cadência errada
+só parece esquisita, quadro faltando não desenha nada, som faltando é
+silêncio, e os três já aconteceram aqui.
 
-As duas entraram com defeito visual, e cada uma expôs uma regra minha que
-estava pela metade.
+### O cano está na linha do meio
 
-**O plasma pulava meia arma a cada tiro.** O `PLSGB0` do Freedoom tem o
-`leftoffset` 65 unidades fora do `PLSGA0`, e a razão de os sprites do DOOM
-alinharem é justamente cada quadro carregar o mesmo pivô. Empilhar os dois na
-mesma origem mostra a arma desenhada no mesmo lugar dentro de ambos — então é
-o número que está errado, não o desenho. Corrigido em `OFFSET_FIXES`, no
-código e não no JSON extraído, porque o JSON é gerado e a correção sumiria na
-próxima leitura do WAD.
+No DOOM a arma fica centralizada, e é isso que faz o tiro parecer sair dela.
+Aqui não ficava, e cada arma errava de um jeito. Medido na tela, em pixels
+entre o cano e a mira, num celular de 390x844:
 
-**A motosserra cobria 94% da largura** e era cortada nas duas bordas. O DOOM
-mapeia 320 na largura da tela; aqui tem zoom de 1,7, que é certo pra uma arma
-estreita num celular alto e errado pra uma larga. Entrou um teto de largura.
+| arma | antes, parada | antes, mirando | agora, parada | agora, mirando |
+| --- | --- | --- | --- | --- |
+| pistola | 1 | 10 | 1 | 2 |
+| espingarda | 44 | 6 | 0 | 0 |
+| espingarda dupla | 17 | 10 | 0 | 0 |
+| metralhadora | 2 | 0 | 0 | 0 |
+| rifle de plasma | 1 | 9 | 0 | 0 |
+| motosserra | 38 | não mira | 2 | não mira |
 
-E aí veio o terceiro, que só apareceu porque eu passei a medir direito:
+A causa era uma correção minha. Para a animação inteira caber na tela, o
+código deslizava a arma de lado até o quadro mais largo entrar, e quem pagava
+era a pontaria. A regra se inverteu: o eixo do cano é fixo no centro e quem
+cede é o quadro largo. `axis` em cada arma é onde o cano está no espaço de 320
+do DOOM, medido no sprite. Todas as armas de fogo do WAD apontam para x = 161;
+a motosserra é a única desenhada fora do meio, e o eixo dela é a lâmina vista
+de frente, nos quadros em que corta.
 
-**A espingarda vazava pela esquerda.** O deslocamento que eu tinha escrito só
-empurrava pra esquerda, porque a motosserra foi quem o motivou e ela sobra na
-direita. O pump da espingarda desliza os quadros 80 unidades pro outro lado, e
-correção de um sentido só não enxerga isso. Agora é com sinal, e nunca
-conserta uma borda empurrando a outra pra fora.
+A bancada confere lendo os pixels do canvas: sete tamanhos de tela, as duas
+mãos, com e sem mira. São 154 medidas e a pior fica a 0,8 pixel do DOOM do
+centro.
 
-Junto, o teto de largura passou a medir **o alcance da animação inteira** e
-não o quadro mais largo. São coisas diferentes: os quadros da espingarda têm
-menos de 120 unidades cada, mas o pump os espalha por 145 entre si.
+O `PLSGB0` do Freedoom ainda precisa de correção própria. O `leftoffset` dele
+está 65 unidades fora do `PLSGA0`, e empilhar os dois na mesma origem mostra a
+arma no mesmo lugar dentro de ambos, então é o número que está errado e não o
+desenho. Fica em `OFFSET_FIXES`, no código e não no JSON, porque o JSON é
+gerado e a correção sumiria na próxima leitura do WAD.
 
-Verificado quadro a quadro, nas seis armas e nas duas orientações: tudo cabe.
+### Escolher é ver
 
-### A arma descolava do rodapé ao atirar mirando
+A tela de escolha já teve grade, grade paginada e carrossel de cartas. Agora a
+arma está na sua mão, no lugar e no tamanho em que vai ficar na partida, e a
+escolha é uma fila de seis silhuetas. Tocou numa, ela sobe e dá um tiro: o que se
+quer saber de uma arma é como ela é e como soa.
 
-Sobrou um defeito da ampliação que a medição anterior não pegava: o plasma
-piscava pra cima e voltava a cada tiro, e a 86 ms por tiro isso é tremor.
-
-Cada quadro carrega os próprios offsets, então eles não terminam todos no
-mesmo lugar: o quadro de tiro do plasma para **12 unidades antes** do de
-repouso. Mirar fixa o quadro de repouso no rodapé da tela, e essas 12
-unidades viravam 63 px de buraco embaixo da arma toda vez que ela disparava.
-
-O levantamento agora é limitado pelo quadro que acaba **mais alto**, não pelo
-de repouso. Assim o primeiro a faltar chão é quem manda, e todos os outros
-terminam abaixo da borda em vez de acima. Os quadros continuam diferindo na
-vertical, que é o recuo e tem que estar lá; some só o buraco embaixo.
-
-### A mira ampliava mais do que cabia
-
-O plasma saía cortado ao atirar com a mira levantada, e ao olhar não era só
-ele: a mira escala a camada inteira em volta da âncora, e isso escala também
-a **distância entre os quadros**. A espingarda, cujo pump já desliza 145
-unidades, deslizava 290 mirando. Medido: espingarda 586 px fora pela
-esquerda, dupla 504 pela direita, plasma 271.
-
-Deslocar a arma pra caber seria o conserto errado — a âncora existe
-justamente pra a mira cair na cruz, e empurrar de lado põe ela noutro lugar.
-Então quem cede é o **zoom**, por arma, pelo tanto exato.
-
-Medido a partir da âncora pra fora e não pelo vão todo, porque a âncora é o
-que vai pro meio da tela e ela não é o meio da arma: a do plasma fica a 48
-unidades da borda esquerda e a 78 da direita, então dimensionar pelo vão
-deixava o lado comprido 98 px de fora. O lado maior é quem manda.
-
-E só do quadro de repouso, não de todos. Medir todos era severo demais: o
-pump da espingarda e a abertura da dupla jogam quadros pra longe por alguns
-tics, e exigir que aqueles coubessem zerava a ampliação das duas. O que tem
-que caber é a imagem que você segura mirando.
-
-| arma | zoom da mira |
-| --- | --- |
-| pistola, espingarda, dupla | 2,00x |
-| metralhadora | 1,78x |
-| rifle de plasma | 1,21x |
-
-O plasma amplia menos porque é largo, que é exatamente a resposta pra ele
-ficar "mais pra frente da tela".
-
-Dois erros meus no caminho, os dois da mesma família: escrevi `ADS_WIDTH_CAP`
-sem declarar a constante (a busca do patch não casou e eu não reli o
-arquivo), o que fazia `resize()` estourar a cada rotação de tela; e a
-assertiva passou porque o nome aparecia nos usos. É a segunda vez. A regra
-agora é reler o arquivo depois de escrever, não confiar na assertiva.
-
-### Carrossel na escolha de arma
-
-Primeiro foi um grid de seis, que virou três linhas e pôs rolagem no menu.
-Depois um grid paginado, que ainda gastava a altura de duas linhas. Agora é
-um carrossel: uma arma por vez, arrastada de lado, e **o que está no meio é o
-que você leva**.
-
-Isso dispensa o controle de seleção inteiro. Não tem tique pra marcar, não
-tem realce pra procurar, não tem nada pra apertar antes de apertar jogar — o
-centro é a escolha. Gasta a altura de uma carta, que importa porque vêm mais
-passos antes da partida começar.
-
-As vizinhas aparecem recuadas nas duas bordas, a 86% e meio apagadas: dá pra
-ver pra onde você está arrastando, e o gesto se descobre sozinho sem precisar
-de um aviso mandando arrastar.
-
-Por baixo continuam os mesmos radios, escondidos. É o que dá seta do teclado
-e leitor de tela de graça, e o carrossel só segue: mudar o radio centraliza a
-carta, arrastar marca o radio.
-
-Duas armadilhas no caminho. `offsetLeft` é medido contra o ancestral
-**posicionado** mais próximo, e a pista não é posicionada — então ele
-reportava distância de algum lugar lá em cima e a carta centralizada parava
-68 px fora do centro; a conta agora sai da largura da carta e do índice. E um
-arraste que termina em cima de uma carta também conta como clique nela, então
-um movimento maior que seis pixels cancela o clique — senão você solta o dedo
-e leva a arma que calhou de estar embaixo dele.
+Do lado ficam três números, tirados da mesma tabela que o servidor usa: dano,
+tiros por segundo e quanto da força sobra a 10 m.
 
 ### O que as duas últimas obrigaram a generalizar
 
@@ -499,9 +626,9 @@ estampava dano 10 na carta do plasma, que são 23 — uma carta mentindo sobre a
 **Clarão tem três regras, não duas.** A maioria encadeia os estados e toca
 todos. `A_FireCGun` escolhe um pela posição da arma no laço, alternando.
 `A_FirePlasma` escolhe um **no sorteio**, `flashstate + (P_Random()&1)`, a
-cada tiro. E a luz que o clarão lança passou a ter cor: pólvora é âmbar,
-plasma é azul, e âmbar em volta de um clarão azul lê como dois efeitos ao
-mesmo tempo.
+cada tiro. E a linha em volta do clarão tem cor: pólvora é âmbar, plasma é
+azul claro, e âmbar em volta de um clarão azul lê como dois efeitos ao mesmo
+tempo.
 
 **Arma parada pode se mexer.** A motosserra é a única do DOOM que anima em
 repouso — dois quadros, quatro tics cada, que é o motor girando. Estar parado
@@ -513,13 +640,6 @@ nada, que é DOOM, e ampliar 2,4x um alvo que você precisa alcançar com o bra�
 seria pior que inútil. Os dois controles somem com ela na mão, em vez de ficar
 ali sem fazer nada: botão inerte lê como botão quebrado, e um contador parado
 em zero lê como sem munição.
-
-**O meu zoom cortava uma arma.** O DOOM mapeia os 320 da vista na largura da
-tela exatamente; aqui tem zoom de 1,7, então as bordas ficam de fora. Todas as
-armas são desenhadas perto do meio e não se importam — menos a motosserra, que
-o DOOM desenha colada na borda direita, segurada de lado. Metade dela caía
-fora. O zoom é meu, então a correção é minha, e ela é **medida** e não digitada
-por arma: desloca exatamente o que sobra, ou não desloca.
 
 E dois erros meus que só olhar pegou: eu tinha trocado as tabelas da
 motosserra (no `info.c` o repouso é C/D e o tiro é **A/B**, os únicos pares
@@ -534,27 +654,90 @@ tem nenhuma dessas falhas porque é uma figura.
 
 ## Deitado tem que ser tão bom quanto em pé
 
-Um conjunto de números não serve pros dois, e isso sobreviveu à troca pro
-sprite. Antes era pose 3D medida em frações da meia-altura do frustum, que
-muda 4,7x quando o celular vira. Agora é a escala do sprite, e o erro era o
-mesmo: escalar pela largura é certo em pé e desastroso deitado, onde a tela é
-duas vezes mais larga e três vezes mais baixa. A espingarda dupla enchia o
-quadro e empurrava o próprio cano pra fora do topo.
+Um conjunto de números não serve pros dois. Escalar pela largura é certo em pé
+e desastroso deitado, onde a tela é duas vezes mais larga e três vezes mais
+baixa: a espingarda dupla enchia o quadro e empurrava o próprio cano pra fora
+do topo.
 
-A escala é `min((w/320) * 1,7, (h/200) * 1,2)`. A largura manda em pé, onde
-ela sempre é o limite; a altura segura o deitado. Medido nas duas posições, a
-arma fica entre 30% e 55% da altura da tela, contando o braço que desce pra
-fora do quadro — a mesma fatia que ela ocupa no DOOM.
+Deitado a tela tem quase a forma da do DOOM, e a segunda versão copiou a
+composição dele ao pé da letra: 168 linhas de altura, com a arma cortada onde
+a barra de status a cortava. Só que aqui não existe barra. Virar o celular
+sumia com até um terço de cada arma, justo a parte da mão, e ainda encolhia
+todas em um quarto. Lia como a arma ter sido puxada para trás.
 
-No HUD o problema deitado é o inverso: sobra largura e falta altura. A coluna
-da esquerda que funciona em pé — munição, troca de mão e recarga empilhadas —
-não cabe em 390 px, e mesmo empilhada deixa a tela inteira vazia no meio. Em
-paisagem tudo vai pros cantos, a munição fica ao lado da recarga em vez de
-acima, a troca de mão sobe pro alto, e os botões encolhem um degrau.
+A regra virou uma só: **deitado é o mesmo desenho de em pé, até a última
+linha**. Virar o celular nunca muda o quanto da arma aparece. A primeira versão
+dela parava na linha 200, onde a tela do DOOM acaba, e continuava errada: os
+dois antebraços da pistola estão nas dez linhas de baixo.
 
-**E tinha um bug que travava o jogo:** com cinco armas na lista, o botão de
-entrar saía da área visível da tela inicial em paisagem, e como o body não
-rola ele ficava inalcançável. Deitada a tela inicial virou duas colunas.
+Faltava o tamanho. A bancada testava com 390 e 340 pixels de altura, e o iPhone
+de verdade deixa **280**: deitado, o Safari fica com 110 dos 390 para as barras
+dele. Nessa tela toda arma encolhia, e a pistola ficava com metade do tamanho
+que tem em pé. Duas coisas devolveram o que faltava:
+
+- **A mira saiu do meio da tela.** Quem limita a arma é a cruz, porque a arma
+  não pode ficar em cima dela. No DOOM a cruz também não ficaria no meio: a
+  vista tem 168 linhas de uma tela de 200, e o meio dela é a linha 84, a 42% da
+  altura. Deitado agora é igual, e o que sobrou embaixo é da arma.
+- **"Do tamanho que tem em pé" deixou de ser medido pela altura.** A conta usava
+  os 280 pixels como se fossem a largura do celular.
+
+| arma | linhas, em pé e deitado | no Safari era | no Safari | em tela cheia |
+| --- | --- | --- | --- | --- |
+| pistola | 81 | 53% | 64% | 82% |
+| espingarda | 61 | 70% | 85% | 100% |
+| espingarda dupla | 50 | 78% | 103% | 100% |
+| metralhadora | 51 | 78% | 101% | 100% |
+| rifle de plasma | 64 | 67% | 81% | 100% |
+| motosserra | 98 | 49% | 55% | 73% |
+
+As porcentagens são da bancada, contra o tamanho da mesma arma em pé no mesmo
+modo. Tela cheia é o jogo aberto pelo ícone da Tela de Início, sem as barras do
+navegador, e é como ele fica melhor deitado. No Safari 26.5 do iPhone
+`fullscreenEnabled` é falso, então a página não tem como pedir isso sozinha.
+
+Mudar a cruz de lugar só funciona se a sala for junto, porque o tiro sai pelo
+meio da lente. Por isso `client/src/view.js` tem dois retângulos: `view` é o que
+está à mostra, e nele vivem a arma e o HUD; `stage` é onde vivem a câmera, os
+monstros e o sangue, e o meio dele é sempre a cruz. Deitado ele é mais alto que
+a tela, e o que sobra sai por cima.
+
+No DOOM o clarão mais alto para exatamente na altura da mira, e aqui também: o
+que não cabe entre o cano e a cruz encolhe. O coice da pistola é segurado pela
+mesma razão, e só no que passaria dela.
+
+Em pé não existe original para copiar, e a conta está em "Escalar numa tela de
+celular".
+
+### Quanto mede a tela
+
+Num iPhone a pergunta pode ter mais de uma resposta:
+
+- `height: 100%` numa camada fixa é a página, que pode continuar por baixo das
+  barras do navegador;
+- `window.innerHeight` é o que as barras deixam à mostra;
+- e no aviso de que o celular girou qualquer um dos dois pode ainda ser o
+  errado. O certo chega centenas de milissegundos depois, e nada avisa
+  ([WebKit 170595](https://bugs.webkit.org/show_bug.cgi?id=170595),
+  [267545](https://bugs.webkit.org/show_bug.cgi?id=267545)).
+
+Então existe uma medida só, em `client/src/view.js`, refeita dez vezes por
+segundo, e toda camada recebe o retângulo dela em pixels. **Nenhum outro arquivo
+lê `innerWidth` ou `innerHeight`.**
+
+Isso é proteção, e não foi o que deixou a arma pequena. Eu achei que fosse e
+cheguei a escrever isso aqui: o aparelho, quando foi perguntado, respondeu 280
+nas três. Teoria sobre celular vem depois dos números dele.
+
+### E o HUD
+
+Deitado sobra largura e falta altura, e em pé é o contrário. A regra que serve para
+os dois: em cima se lê, embaixo se aperta, no meio se joga. A vida fica na borda de
+cima, onde nem o dedo nem a arma tapam. Os tiros ficam na própria tecla de
+recarregar, com a seta em volta esvaziando, e na recarga a cruz vira um anel que
+fecha. Vida e tiros já estiveram em volta da mira e tapavam quem se estava mirando.
+Em pé só cabe uma pilha de avisos, no alto. As telas em que tudo tem de caber estão
+no `DESIGN.md`.
 
 ## A identidade: DOOM 1993
 
@@ -591,25 +774,46 @@ isso ele cai na boca do cano sem ninguém colocar.
 
 ### DOOM não tem recarga
 
-Arma no DOOM atira até a munição acabar. Eu tinha inventado uma sequência com
-quadros sobrando, que têm tamanhos e âncoras diferentes — daí o pulo. O que o
-DOOM tem é `A_Lower` e `A_Raise`, a troca de arma: o sprite fica num quadro só
-e desliza pra fora por baixo, seis unidades por tic. É isso que a recarga usa.
+Arma no DOOM atira até a munição acabar, e o WAD não tem desenho nenhum de
+pente sendo trocado. A única exceção é a espingarda dupla, que abre, recebe
+dois cartuchos e fecha dentro da própria sequência de tiro. Por isso ela não
+tem recarga separada aqui: o contador vai a zero no disparo e volta a dois no
+quadro em que os cartuchos entram.
+
+Para as outras a primeira versão usou `A_Lower` e `A_Raise`, a troca de arma.
+Funcionava como código e lia errado: o rifle de plasma deixava a tela vazia
+por mais de um segundo, o que parece que a arma sumiu.
+
+Agora a arma só abaixa, continua à vista, e leva um tranco em cada batida do
+som: pente sai, pente entra, trava. As batidas foram medidas na forma de onda
+(`dsswtchn` bate em 60 e 420 ms, `dswpnup` em 20), e o movimento cai a menos
+de 20 ms delas. A espingarda termina bombeando o primeiro cartucho, que é a
+única parte disso que o DOOM desenhou. Nenhum quadro é emprestado de outra
+ação.
+
+E ela termina no instante em que a arma pode atirar. Antes corria no próprio
+ritmo e parava, então o plasma ficava em posição, parecendo pronto, um segundo
+inteiro antes de o gatilho responder.
 
 ### Sons por arma
 
-Pistola `dspistol`. Espingarda `dsshotgn` mais `dssgcock`, o pump, que toca no
-meio da sequência de tiro porque no DOOM bombear faz parte de atirar.
-Espingarda dupla `dsdshtgn` mais três — `dsdbopn`, `dsdbload`, `dsdbcls` — nos
-tics onde ficam `A_OpenShotgun2`, `A_LoadShotgun2` e `A_CloseShotgun2`.
-Metralhadora usa o som da pistola, que é o que o DOOM dá pra ela. Pistola e
-metralhadora não têm som de recarga no DOOM, então usam `dsswtchn`, o som de
-trocar de arma — que é exatamente a animação usada.
+Cada estado que tem som no `info.c` toca no tic em que entra. A dupla usa
+quatro: `dsdshtgn` no disparo e `dsdbopn`, `dsdbload`, `dsdbcls` ao abrir,
+carregar e fechar. A metralhadora usa o som da pistola, que é o que o DOOM dá
+pra ela.
 
-O banco de sons é recarregado a cada troca de arma, em `loadWeaponSfx`. Os
-nomes que o jogo pede (`shot`, `reload`) não mudam; o arquivo por trás deles
-muda. Antes isso era montado uma vez na entrada da partida, o que estava certo
-enquanto a arma era escolhida só na tela inicial.
+A espingarda não tem som separado de bombear. `dsshotgn` já traz os dois
+estalos gravados, aos 0,56 e 0,72 s, exatamente onde o quadro do pump está na
+tela; tocar `dssgcock` por cima bombeava a arma duas vezes. Ele ficou só para
+a recarga.
+
+A motosserra tem quatro, um por coisa que ela faz: `dssawup` ao ligar,
+`dssawidl` enquanto você só segura, `dssawful` cortando ar e `dssawhit`
+cortando alguém. Os dois últimos estavam trocados.
+
+Um som novo corta o anterior da mesma arma, como em `S_StartSound`. A exceção
+é o plasma: cada bola no DOOM é um objeto com o próprio som, então eles se
+sobrepõem.
 
 ### O que foi removido
 
@@ -619,21 +823,21 @@ não. Tudo que está na tela agora vem dos sprites e dos sons.
 
 ### Escalar numa tela de celular
 
-A tela do DOOM é 320x200. Escalar pela altura faz a espingarda ter 1074 px e
-engolir a tela; escalar só pela largura deixa a arma proporcional e perdida no
-fundo de um aparelho duas vezes mais alto. O desenho mapeia os 320x200 sobre a
-tela real com a borda de baixo fixa na borda de baixo, mais um zoom que traz a
-arma ao tamanho que ela tem quando você está na frente de um monitor.
+O pixel do DOOM não é quadrado. O jogo desenhava 320x200 e o monitor de 1993
+esticava isso para 4:3, então cada pixel saía 1,2 vez mais alto que largo, e
+toda a arte foi feita para ser vista assim. Em pixel quadrado todo sprite fica
+achatado num sexto. Era boa parte do motivo de as armas parecerem atarracadas
+aqui e certas em qualquer vídeo do original. Vale para arma, monstro, sangue e
+para as figuras das cartas do menu.
 
-Largura sozinha quebra deitado, e demorei a ver: um celular deitado é duas
-vezes mais largo e três vezes mais baixo, então a mesma regra fazia a
-espingarda dupla encher o quadro e empurrar o próprio cano pra fora do topo.
-A escala agora é `min((w/320) * 1.7, (h/200) * 1.2)` — largura manda em pé,
-onde ela sempre é o limite, e a altura segura o deitado. A arma fica em torno
-de 30% da altura nas duas posições, que é a fatia que ela tem no DOOM.
+Em pé, a largura sozinha deixa a arma perdida no rodapé de uma tela quatro
+vezes mais alta que aquela para a qual ela foi desenhada. O que faz a
+composição original funcionar é a **distância entre a boca do cano e o meio da
+tela**, então é ela que se restaura: a massa da pistola fica a 71% da altura,
+contra 67% no DOOM.
 
-E `image-rendering: pixelated` em tudo: sprite do DOOM ampliado com suavização
-vira uma fotografia borrada de um sprite.
+E nada é suavizado: sprite do DOOM ampliado com filtro vira uma fotografia
+borrada de um sprite.
 
 ### A auditoria: o que estava errado na jogabilidade
 
@@ -648,12 +852,25 @@ guarda os tics do `info.c` e os dois lados leem da mesma tabela:
 
 | arma | tics | cadência | pente | chumbo | dispersão | dano por acerto |
 | --- | --- | --- | --- | --- | --- | --- |
-| pistola | 19 | 543 ms | 12 | 1 | ±5,6° | 5/10/15 |
-| espingarda | 44 | 1257 ms | 8 | 7 | ±5,6° | 5/10/15 |
-| espingarda dupla | 62 | 1771 ms | 2 | 20 | ±11,2° | 5/10/15 |
+| pistola | 14 | 400 ms | 12 | 1 | ±5,6° | 5/10/15 |
+| espingarda | 37 | 1057 ms | 8 | 7 | ±5,6° | 5/10/15 |
+| espingarda dupla | 51 | 1457 ms | 2 | 20 | ±11,2° e ±7,1° na vertical | 5/10/15 |
 | metralhadora | 4 | 114 ms | 50 | 1 | ±5,6° | 5/10/15 |
 | rifle de plasma | 3 | 86 ms | 30 | 1 | nenhuma | 5 a 40 |
 | motosserra | 4 | 114 ms | — | 1 | nenhuma | 2 a 20 |
+
+Três dessas estavam lentas, e o erro era somar a tabela inteira. `A_ReFire`
+roda quando o estado dele **começa**: com o gatilho preso a arma volta ao topo
+da tabela ali mesmo, e os tics daquele estado nunca passam. Contá-los punha a
+pistola em 19 tics em vez de 14, a espingarda em 44 em vez de 37 e a dupla em
+62 em vez de 51.
+
+O tiro sai no instante do toque. O DOOM espera antes de disparar, quatro tics
+na pistola e três nas espingardas, e somado ao atraso de uma tela de toque
+isso lê como gatilho preguiçoso. A espera foi mantida, só que no fim do ciclo:
+com o dedo preso o ritmo é o do DOOM tic a tic. O próximo tiro é contado de
+quando ele **venceu** e não de quando um quadro percebeu, senão uma tela lenta
+viraria uma arma lenta.
 
 O plasma é a mais rápida do DOOM, 11,7 tiros por segundo contra os 8,75 da
 metralhadora, e a bola de plasma não tem dispersão aleatória nenhuma, ao
@@ -693,20 +910,33 @@ dupla tem quadros próprios, `SHT2 I` e `J`.
 levantam o `extralight` e clareiam o mundo renderizado inteiro; `A_Light0`
 desfaz. É essa luz, não o sprite, que faz o tiro parecer fogo. Aqui o mundo é
 a câmera, e lavar a tela inteira a nove vezes por segundo seria estrobo na
-frequência que dispara convulsão — então a luz sai **do cano**: um halo
-quente curto centrado no sprite do clarão, que some junto com ele.
+frequência que dispara convulsão, além de mexer no que a câmera vê. Então quem
+acende é só a arma: o mesmo quadro, um degrau mais claro, enquanto o fogo dura.
 
-### Vermelho de dano: nível, não piscada
+### Dano: nível, não piscada
 
 O que eu tinha era um flash que disparava a cada hit, com trava de 450 ms pra
 não virar estrobo. O DOOM não faz isso. Ele guarda um `damagecount`, soma o
 dano recebido (teto 100) e tira um por tic; `ST_doPaletteStuff` lê a conta e
-escolhe uma de oito paletas vermelhas. Então o vermelho é um **nível que
-enche e escorre**, não um evento.
+escolhe uma de oito paletas. Então o dano é um **nível que enche e escorre**, não
+um evento.
 
-Trocado por isso, que é mais fiel e por acaso mata o estrobo de vez: levar
-tiro rápido deixa a tela mais vermelha, não mais piscante. Cem de dano some
-em 100 tics, pouco menos de três segundos.
+Aqui os oito níveis são a largura de uma moldura laranja na borda da tela. Levar
+tiro rápido deixa a moldura mais larga, não mais piscante, e o meio da tela
+continua livre. Cem de dano some em 100 tics, pouco menos de três segundos.
+
+### A bola que estourava na cara
+
+Imp e cacodemônio atiram uma bola que voa até você e estoura. Estourava a meio
+metro da lente, e a lente de um celular é estreita: a figura do estouro saía
+quatro vezes mais larga que a tela, meio segundo de azul ou de amarelo com a luta
+em algum lugar atrás. Agora ela nunca é desenhada maior do que seria a três
+metros, o que dava no máximo um terço da tela. Antes, num quadro lento, estourava
+atrás da cabeça. Quando passaram a vir de duas e três em rajada, um terço cada uma
+virou a tela toda de novo: hoje cada estouro fica entre 11 e 19%.
+
+De quebra ela aprendeu a mirar em altura, como `P_SpawnMissile` faz. Voava reta,
+e com o celular deitado passava por baixo da tela.
 
 ## O bug que meus testes não podiam pegar
 
@@ -771,6 +1001,17 @@ pra longe do corpo em que ele deveria estar grudado. Limita sem zoom, amplia
 depois, e **pela tangente** — 2x de zoom vê metade da largura, não metade dos
 graus.
 
+O mesmo limite seguiu errado com o celular deitado, sem zoom nenhum. De cima a
+baixo a câmera enxerga aí 33 graus em tela cheia e 24 no Safari, e os monstros
+eram desenhados por uma lente até 2,5 vezes mais aberta que a da sala: pequenos,
+e escorregando no chão quando o celular girava. A sala andava 23 pixels e o
+monstro 9. O limite agora é 15 graus, que nenhum celular alcança.
+
+E a câmera gira depois do celular, sem avisar: a página já está deitada e o
+vídeo ainda é 1080x1920. O jogo lia esse formato uma vez, ao entrar, e quem
+entrasse em pé e deitasse ficava com a lente errada até o fim. Agora confere a
+cada quadro.
+
 Daí vem a regra de ler o fator de volta da pista em vez de assumir: `zoom` é
 um número que o aparelho define, uns reportam 1 a 8 e outros 100 a 800 pra
 mesma lente, e `applyConstraints` resolve quando o pedido foi aceito, não
@@ -800,48 +1041,48 @@ Dá três coisas:
 
 ### A arma também aproxima
 
-Zoom de câmera sozinho aproxima o mundo e deixa a arma do mesmo tamanho, o
-que lê como a cena ter mudado e você não. Faltava a outra metade: num jogo de
-tiro, mirar é encostar a **cabeça** no ferrolho.
+Zoom de câmera sozinho aproxima o mundo e deixa a arma do mesmo tamanho, o que
+lê como a cena ter mudado e você não. Num jogo de tiro, mirar é trazer a arma
+ao olho. O DOOM não tem isso, então não há o que copiar, mas um sprite 2D sabe
+fazer honestamente: crescer em volta do cano e subir até a massa de mira
+encostar logo abaixo da cruz.
 
-Uma arma do DOOM é desenhada do quadril e não tem alça nem massa de mira, então
-não há o que ser fiel aqui. Mas aproximar a cabeça é coisa que um sprite 2D
-sabe fazer honestamente: crescer, e levar o ponto que você olharia por cima na
-direção da mira. Cada arma declara esse ponto em `adsAnchor`, lido de uma
-folha de contato com grade de pixels em cima — topo do ferrolho na pistola,
-topo do cano na espingarda, entre os dois canos na dupla, topo do feixe na
-metralhadora.
+A ampliação é o que cada arma precisa para isso. O desenho termina no pulso,
+então ela tem de crescer o bastante para chegar ao meio da tela sem a borda de
+baixo descolar do rodapé, e há um teto de largura, senão a metralhadora
+tomaria o quadro:
 
-O primeiro resultado estava errado de um jeito instrutivo: **a arma flutuava**.
-Esses sprites são curtos — a espingarda tem 62 pixels de uma vista de 200 — e
-levar o cano até a mira tira a arma inteira da borda de baixo, deixando ela
-parada no meio do quadro. Viewmodel de verdade nunca faz isso porque tem coronha
-e antebraço saindo pela borda; estes têm uns dedos de mão.
+| arma | ampliação em pé | cano parado | cano mirando |
+| --- | --- | --- | --- |
+| pistola | 1,50x | 71% | 53% |
+| espingarda | 2,17x | 78% | 53% |
+| espingarda dupla | 2,50x | 82% | 56% |
+| metralhadora | 1,84x | 82% | 67% |
+| rifle de plasma | 1,55x | 77% | 64% |
 
-A regra que resolveu não tem número por arma: crescer em volta da âncora empurra
-a borda de baixo do sprite mais pra fora da tela, e **essa sobra é exatamente o
-quanto dá pra subir** sem descolar. Sobe o menor entre o que queria e o que
-cabe. Sprite curto sobe pouco, sprite comprido sobe muito, nenhum flutua, e não
-há o que reajustar quando a tela muda de forma. Medido a 2x:
+As colunas são a altura do topo do cano na tela, com a mira em 50%. Deitado o
+cano já está quase nela, e a ampliação é só a que leva o mesmo desenho até lá:
+1,05x no Safari, e de 1,07x a 1,42x em tela cheia. Mais que isso empurra a mão
+para fora da tela.
 
-| arma | sobe | queria | cabia | topo do cano |
-| --- | --- | --- | --- | --- |
-| pistola | 435 px | 448 | 435 | 59% da tela |
-| metralhadora | 170 px | 539 | 170 | 80% |
-| espingarda dupla | 182 px | 527 | 182 | 78% |
+Com a arma no olho o clarão do quadril cobriria o alvo por metade de cada
+tiro, então ele encolhe para a boca do cano e deixa ver através. O do plasma
+não podia encolher, porque o rifle está desenhado dentro dele, e com o gatilho
+preso escondia o alvo inteiro o tempo todo. Ele é cortado na linha do cano: de
+lá para baixo fica exatamente sobre a arma, e o fogo de cima é achatado até
+parar na mira.
 
-O balanço morre junto — arma balançando com a vista ampliada em cima de alguém
-lê como mão tremendo, e a promessa da mira é firmeza.
+E ninguém bombeia com a arma no rosto: enquanto as mãos trabalham, no pump, na
+abertura da dupla e na recarga, a arma volta ao quadril e depois sobe de novo.
 
-Isso forçou uma arrumação que já estava pedindo: a mão canhota e a mira viraram
-**uma transformação de canvas só**, aplicada em volta da arma, do clarão e da
-luz. Antes cada sprite calculava a própria posição espelhada, e qualquer coisa
-que a arma fizesse e o clarão não fizesse igual aparecia como o fogo
-descolando do cano. Uma transformação não diverge de si mesma.
+Seguir alguém com o celular não balança a arma. O balanço do DOOM vem de
+correr, e aqui a única coisa parecida é a velocidade com que o aparelho gira,
+que também é mirar. Por isso há uma zona morta: só um giro de verdade mexe
+nela, e tudo para no instante do tiro.
 
-Câmera sem zoom: o botão continua mirando. A arma aproxima, a mira fecha, o
-tiro firma — só o mundo não aproxima, e o HUD diz isso uma vez em vez de
-deixar um botão que parece quebrado.
+Câmera sem zoom: o botão continua mirando. A arma aproxima e o tiro firma, só
+o mundo não aproxima, e o HUD diz isso uma vez em vez de deixar um botão que
+parece quebrado.
 
 ## Invasão: o DOOM entrando na sua sala
 
@@ -959,16 +1200,61 @@ de estar é do outro lado da parede: aquele chega como um pontinho e lê como
 descolado do lugar, enquanto o vizinho a seis parece do tamanho certo. O anel
 agora é de 4,2 a 6,5 m, que é escala de sala.
 
-### Eles vêm de todo lado, e é esse o jogo
+### Eles vêm pela frente
 
-Cada onda nasce espalhada em volta do círculo inteiro, com um pouco de
-bagunça. Em retrato o celular enxerga uma fatia estreita, então o que você
-não está olhando está andando na sua direção — e é por isso que isso é um
-jogo de sala e não um jogo de tela.
+Cada onda nasce num leque de setenta graus para cada lado de onde você está
+olhando naquele instante. É mais largo do que a câmera enxerga, então os das
+pontas têm de ser procurados, mas nenhum começa nas suas costas: coisa que
+aparece atrás nunca é vista chegando, e a primeira notícia dela é a vida
+caindo.
 
-E é por isso também que basta **a rotação de frente** de cada sprite: um
-monstro que vem te pegar nunca te mostra o lado. São 44 sprites no total em
-vez dos 180 que as oito rotações custariam.
+Isso ficou errado por um tempo com o teste passando. `look.yaw` cresce girando
+para a esquerda, que é o three.js, e a direção do monstro cresce para a
+direita, que é uma bússola. Sem o sinal trocado a conta só valia olhando para
+onde você começou. Virado 90 graus, a onda inteira nascia atrás. O teste nunca
+tinha girado a câmera. Agora gira: em seis direções, o pior nasce a 68 graus
+do olhar.
+
+E basta **a rotação de frente** de cada sprite: um monstro que vem te pegar
+nunca te mostra o lado. São 44 sprites no total em vez dos 180 que as oito
+rotações custariam.
+
+### De longe, e dá para desviar
+
+Quem atira ou voa fica longe e ataca de lá: zumbi entre 4,2 e 5,2 m, imp e alma
+perdida entre 4,6 e 5,6, cacodemônio entre 5,4 e 6,2. Só o demônio vem morder. Os
+ataques vêm em rajada de dois ou três, mais devagar, e cada um espera a sua vez: de
+um começar até o outro começar passam de um a dois segundos (`LULL_S`), metade
+disso da décima onda em diante.
+
+Desviar é sair do lugar. `steps.js` tira do acelerômetro o quanto o celular andou no
+último segundo, e o tiro vai em linha reta para onde você estava quando ele saiu.
+Meio metro para o lado ou uma agachada tiram você da frente; girar não, porque
+girar não é sair. Nos dois sentidos e nas duas convenções de sinal (o iPhone conta a
+aceleração ao contrário do Android, e o jogo descobre qual é pela gravidade):
+
+| | parado | passo | passo atrasado | agachar | girar 40° |
+| --- | --- | --- | --- | --- | --- |
+| imp, 1,2 s de voo | acerta | desvia | desvia | desvia | acerta |
+| cacodemônio, 1,6 s | acerta | desvia | desvia | desvia | acerta |
+| zumbi, 0,9 s | acerta | desvia | acerta | desvia | acerta |
+| alma perdida, 0,8 s | acerta | desvia | acerta | desvia | acerta |
+
+Não é posição no espaço, que o Safari não dá: é um deslocamento que volta a zero em
+uns segundos. Serve para desviar e não para andar pela sala. Sem o sensor o jogo
+segue igual, só que sem desvio.
+
+Cada tiro de uma rajada vale dois terços do dano do DOOM, para que atacar mais vezes
+não mate mais depressa quem fica parado.
+
+A primeira vez que alguma coisa vem voando, o jogo diz uma vez `Desvie: dê um passo
+para o lado`. Quem já desviou não vê.
+
+**Com a motosserra todos chegam perto.** Antes o cacodemônio parava fora do alcance
+dela, e a onda não acabava nunca.
+
+Numa partida simulada, com a espingarda e parado, o jogador dura 51 segundos (eram
+54). Desviando de seis em cada dez, 67.
 
 ### O que é do DOOM e o que teve que ceder
 
@@ -996,143 +1282,32 @@ já era perto o bastante e ficava parado atirando do outro lado da sala.
 
 No duelo, o servidor, porque um dos dois celulares pode estar mentindo. Na
 invasão, o cliente, porque não tem ninguém pra quem mentir. Mesma tabela de
-armas, mesmo cone de dispersão contra a largura do bicho, mesmo sorteio de
-dano — só a autoridade muda, e muda porque não há mais ninguém na sala.
+armas e mesmo sorteio de dano.
 
-## O menu, também do WAD
+Na invasão cada chumbo é traçado sozinho, com o próprio desvio, e acerta quem
+estiver na linha dele. Antes era um teste só no centro da mira e um dado para
+quantos chumbos contar, então a espingarda entre dois imps não acertava nenhum
+e numa multidão acertava exatamente um.
 
-A tela inicial era um cartão escuro com chips: correta e sem nenhuma relação
-com o jogo que vinha depois. Agora são três passos no menu do DOOM — título,
-nome, arma — porque são três decisões e o DOOM nunca pôs duas na mesma tela. A
-abertura é o nome do jogo e um item, nada mais; os créditos do Freedoom saíram
-dela e por ora vivem só aqui, até ganharem um lugar na interface. A BSD de 3
-cláusulas pede que o aviso acompanhe a distribuição, então ele precisa voltar
-pra alguma tela.
+## A interface
 
-O que tornou isso possível é que **o DOOM não tem arquivo de fonte**. Ele tem
-sessenta e três figuras, `STCFN033` a `STCFN095`, que é ASCII 33 (`!`) a 95
-(`_`), e uma rotina que percorre a string desenhando uma atrás da outra. Não
-existe minúscula: é por isso que todo texto do DOOM é gritado. Não é escolha
-de estilo que dá pra copiar ou ignorar, é o conjunto de caracteres.
+O menu já foi um cartão escuro, depois as letras do WAD em cima de pedra e fogo.
+As duas versões foram reprovadas, a segunda por usar "estética do DOOM" como
+desculpa para tela feia. O estilo que está aqui foi escolhido entre seis
+protótipos, e as cores do jogo vieram de outro dos seis.
 
-`tools/wad-menu.py` tira tudo isso do WAD:
+A regra cabe numa linha: a câmera fica como ela é, o que é do jogo tem as próprias
+cores, e o que se lê e se aperta é azul, papel e laranja. Houve uma versão em que
+a câmera inteira saía azul, por um filtro. Durou um dia. O contrato, com medidas
+e contraste, está no [`DESIGN.md`](DESIGN.md).
 
-| lump | o que é | onde entra |
-| --- | --- | --- |
-| `STCFN033`-`STCFN095` | a fonte de console, 63 glifos | todo texto da interface |
-| `M_THERML/M/R/O` | o slider do menu de opções | as métricas das armas |
-| `GRNROCK` | o flat de fundo | a textura atrás de tudo |
+Prova de que ninguém mexe na câmera: a mesma imagem com e sem as camadas do jogo,
+subtraída uma da outra, dá zero em todo ponto onde não há arma, monstro, portal
+ou painel.
 
-A fonte vira **um atlas** com um JSON de retângulos, não 63 arquivos: um menu
-desenha dezenas de glifos de uma vez e abrir 63 conexões pra pintar um título
-é absurdo. O alfabeto inteiro são 2,5 KB.
-
-### O cursor caveira não entrou
-
-O menu do DOOM marca o item corrente com uma caveira animada, e ela chegou a
-ser extraída e desenhada aqui. Saiu depois, e o motivo vale ficar escrito: um
-cursor de menu responde "qual linha o Enter vai apertar", que é pergunta que
-um teclado tem e um polegar não — no celular você aperta aquilo que toca. Era
-decoração se passando por estado.
-
-Com ela fora, três coisas foram junto: os 54 px de recuo que o botão reservava
-à esquerda (sem isso o rótulo fica fora do centro que divide com o título), o
-escurecimento dos itens não-correntes (existia pra destacar a linha marcada;
-sem linha marcada um menu que abre apagado só parece desabilitado), e o estado
-de cursor no JavaScript. O retorno de toque é `:active`, que é o que de fato
-diz a um polegar que o toque pegou.
-
-### Por que sprite e não canvas
-
-Um menu desenhado em canvas é a *foto* de um menu: nada nele recebe foco, é
-lido em voz alta ou alcançado por Tab. Aqui cada glifo é um `<i>` com um
-deslocamento de fundo, a corrida de glifos é `aria-hidden`, e o texto de
-verdade fica no elemento que o navegador realmente respeita. O campo de nome é
-um `<input>` de verdade, invisível mas focado e digitado; as letras do DOOM ao
-lado são o reflexo dele, com o sublinhado piscante que o original usa pra
-nome de save. É o único jeito de ter a aparência sem perder teclado de celular,
-colar e autocompletar.
-
-Acento não existe na fonte, então `foldToDoom` decompõe e descarta as marcas:
-`Ç` vira `C`, `MUNIÇÃO` vira `MUNICAO`. Perder o acento é muito melhor que a
-palavra perder a letra. O texto explicativo que sobrou — a dica do campo de
-nome, o status da entrada — fica em fonte de sistema com acento e minúscula:
-gritar a instrução em maiúscula sem acento é pior que quebrar o personagem por
-duas linhas.
-
-### A escala é inteira, sempre
-
-Escala fracionária põe a borda do glifo entre pixels do aparelho e o contorno
-duro vira pasta, que é a única coisa que essa fonte não sobrevive. Então
-`fitScale` devolve o maior inteiro que cabe: o título desce 5, 4, 3 conforme a
-tela aperta, e cada degrau é nítido.
-
-Duas armadilhas aqui, as duas achadas na bancada:
-
-- **Medir o pai errado.** O pai de um item de menu é um `<li>` que encolhe em
-  volta do texto que já está nele, então medir isso realimentava a escala
-  anterior na seguinte e todo rótulo colapsava pro menor tamanho numa passada
-  só. E passo escondido mede zero, o que fazia o mesmo com todo rótulo de um
-  passo que o jogador ainda não tinha alcançado. A medida vem da largura do
-  passo, publicada em `--step-max` e lida de volta pelo código.
-- **Uma escala por carta.** Ajustar cada nome sozinho deixava PISTOLA com o
-  dobro do tamanho de ESPINGARDA DUPLA ao lado, o que lê como defeito e não
-  como quatro cartas do mesmo tipo. É a maior escala que o nome mais longo
-  aguenta, aplicada nas quatro.
-
-### As cartas de arma
-
-Isso **não** é do DOOM. O DOOM nunca deixou escolher arma antes da fase, você
-achava no chão. Mas aqui são quatro e você carrega uma a partida inteira, então
-a escolha tem que ser feita em algum lugar e tem que mostrar entre o quê. As
-cartas são montadas com as peças do próprio DOOM: o sprite da arma pronta, a
-fonte de console, e o slider do menu de opções.
-
-As métricas saem da mesma tabela com que o servidor atira, em forma fechada e
-não por sorteio: o DOOM mira cada chumbo com `(P_Random() - P_Random())`
-escalado pela dispersão, e a diferença de dois uniformes é um triângulo com
-pico no zero, então a fração que cai dentro de ±h tem fórmula.
-
-| arma | dano a 5 m | tiro/s | alcance | pente |
-| --- | --- | --- | --- | --- |
-| pistola | 10 | 1,8 | 100% | 12 |
-| espingarda | 55 | 0,8 | 46% | 8 |
-| espingarda dupla | 92 | 0,6 | 28% | 2 |
-| metralhadora | 10 | 8,8 | 100% | 50 |
-
-Alcance é quanto da mordida de perto sobra aos dez metros. Uma bala guarda
-tudo; vinte chumbos guardam um quarto.
-
-O slider precisou ser olhado pra funcionar: o thermo do DOOM é uma **moldura
-vermelha em volta de um canal preto**, com um botão **verde** correndo dentro.
-A primeira versão preencheu esse canal de vermelho, o que pôs vermelho sobre
-vermelho e fez toda barra parecer cheia — quatro armas que não se parecem em
-nada lendo como se estivessem no máximo. O preenchimento é o verde do próprio
-botão agora, e o botão saiu: quatro dessas são lidas lado a lado e comparadas,
-e comparar quatro comprimentos é muito mais rápido que comparar quatro
-posições de botão.
-
-### O que a auditoria pegou
-
-O menu é tela nova, então passou inteiro pelas Web Interface Guidelines:
-
-- **Zoom estava travado no documento** (`user-scalable=no`). Existia pra um
-  pinça perdida não arrastar a mira, o que é problema real — mas travava
-  também o menu, que agora é uma tela de letras de 7 pixels que alguém pode
-  precisar aumentar pra conseguir ler. A superfície de jogo mantém
-  `touch-action: none`, que é onde o problema estava; o menu volta a permitir.
-- O campo de nome tinha `id` e não tinha `name`.
-- `aria-modal="true"` num overlay de ajuda sem prender o Tab: o anúncio era
-  mentira, dois toques e você estava no link atrás dele, lendo uma tela que
-  não dá pra ver. (Essa ajuda saiu depois, junto com a cópia da abertura; a
-  armadilha fica anotada porque ela volta no próximo diálogo que eu abrir.)
-- Faltava `touch-action: manipulation` nos botões novos.
-- `outline: none` no input: o anel some porque o input é invisível, mas o
-  substituto estava num tom de borda, que forced-colors apaga. Virou outline
-  de verdade no campo desenhado.
-- Acentos caídos na cópia em fonte de sistema, que podia carregá-los.
-
-Contraste medido no fim: 5,96:1 no texto corrido, 12,32:1 nos links.
+O que cada modo mostra não é igual, porque a pergunta não é igual. Na invasão é
+em que onda você está. No duelo é quem está na frente, e podem ser oito: aparecem
+os três primeiros, e você sempre, na sua posição de verdade.
 
 ### O que não foi usado dos três repositórios
 
@@ -1247,13 +1422,13 @@ contra `#8d8f86`, com o loop congelado e o mesmo ambiente nos dois lados:
 luminância média da arma caiu de 84,7 para 55,5, e o
 contraste contra a parede subiu de **2,28:1 para 3,60:1**.
 
-**A luz da sala de verdade.** `client/src/ambient.js` espreme o quadro que o
-detector já desenhou num canvas de 1×1 e lê quatro bytes. Dá a cor e o
-brilho médio do que a câmera está vendo, e `World.relight()` move a
-exposição e a cor das luzes com isso. Sala escura, arma escura; lâmpada
-amarela, ferrolho amarelado. Só a área da imagem é amostrada, nunca as
-barras pretas do letterbox, senão quanto mais retrato o celular mais escura
-a leitura ficaria.
+**A luz da sala de verdade** (saiu junto com a arma 3D). Um arquivo `ambient.js`
+espremia o quadro que o detector já desenhou num canvas de 1×1 e lia quatro
+bytes. Dava a cor e o brilho médio do que a câmera está vendo, e
+`World.relight()` movia a exposição e a cor das luzes com isso. Sala escura, arma
+escura; lâmpada amarela, ferrolho amarelado. Só a área da imagem era amostrada,
+nunca as barras pretas do letterbox, senão quanto mais retrato o celular mais
+escura a leitura ficaria. Hoje nada na camada 3D recebe luz.
 
 Duas armadilhas que custaram medição para achar:
 
@@ -1275,44 +1450,13 @@ medido zerando as outras luzes e lendo os pixels.
 
 ## Legibilidade do HUD sobre vídeo
 
-A regra que manda no resto: **nada que carrega número depende de sombra.**
-Sombra escura sob texto claro some em parede branca, e era exatamente ali
-que o número da vida sumia. Tudo que precisa ser lido mora numa placa
-`rgba(10, 10, 10, .78)`, que sobre fundo branco resolve para ~`#404040` e
-segura branco em cerca de 8,9:1 em qualquer lugar da sala.
+A regra que manda no resto: **nada que carrega número depende de sombra.** Sombra
+escura sob texto claro some em parede branca, e era exatamente ali que o número
+da vida sumia. O que precisa ser lido ou mora numa peça opaca, ou tem contorno de
+papel desenhado em volta. Contorno duro funciona onde desfoque não funciona.
 
-A mira é a exceção, porque uma placa no meio da tela taparia o alvo: ela é
-desenhada duas vezes, um contorno preto largo embaixo e o traço claro em
-cima, via `<use>` no mesmo `<defs>`. Contorno duro funciona onde blur não
-funciona.
-
-Direção visual: `clickhouse` (preto quase puro, uma voltagem elétrica
-gasta com parcimônia) cruzado com `spacex` (chrome mínimo sobre imagem).
-
-O que saiu da tela de combate:
-
-- a linha `pose/GPU 25Hz 13ms 60fps`, que era a coisa mais proeminente da
-  tela sendo a menos acionável. Agora só aparece quando algo está ruim: sem
-  leitura da câmera, ping acima de 180 ms ou menos de 24 fps. Em `?debug=1`
-  volta sempre
-- o placar quando você está sozinho
-
-O que mudou de lugar, e por quê:
-
-- **recarga foi para o outro polegar.** Empilhada em cima do gatilho, ela
-  obrigava a largar o gatilho no momento de pânico. O polegar esquerdo não
-  tinha função nenhuma desde que o joystick saiu, porque você anda com os
-  pés
-- **munição foi para a coluna da esquerda**, junto da recarga. Do lado
-  direito ela caía em cima do punho da pistola, que ocupa uns 40% de baixo à
-  direita
-- **trocar de mão subiu.** Estava exatamente onde um polegar esquerdo
-  descansa, e espelha o layout inteiro sem confirmação
-- **o arco de dano foi para a borda da tela.** Estava a 168 px do centro,
-  ou seja, em cima da janela por onde você procura a pessoa. Virou um
-  gradiente cônico com máscara: girar um retângulo do tamanho da viewport
-  deixa os cantos sem cobertura e joga parte da faixa para fora da tela em
-  ângulos fora dos eixos, e coordenada polar não tem esse problema
+`pose/GPU 25Hz 13ms 60fps` só aparece em `?debug=1`. No jogo o aviso é em
+português, e só quando é ruim por cinco segundos seguidos.
 
 ### Um bug de fotossensibilidade, não um acabamento
 
@@ -1341,7 +1485,7 @@ detecção de pose a 25 Hz. A placa de alpha fixo já entrega 8,9:1.
 
 **Marcar o corpo detectado em produção**, com quatro cantos na bounding box.
 Seria o feedback mais útil da lista, e foi pedido duas vezes para tirar os
-quadrados da tela. A mira ficando amarela no alvo faz o mesmo trabalho sem
+quadrados da tela. A mira ficando laranja no alvo faz o mesmo trabalho sem
 desenhar nada em cima da pessoa.
 
 **Anel de 12 segmentos de munição em volta do gatilho.** Bom desenho, mas
@@ -1355,6 +1499,12 @@ passaria a ter a cor e a direção de luz reais do lugar. Fica de fora porque
 exatamente o que não dá para testar daqui. Todo o resto é de graça.
 
 ## Créditos
+
+Sprites e sons: [Freedoom](https://freedoom.github.io/), BSD de 3 cláusulas.
+Letra: [Handjet](https://fonts.google.com/specimen/Handjet), de David Březina e
+Rosetta, SIL OFL.
+Foto da sala no menu: ["Oceanfront beach rental"](https://commons.wikimedia.org/wiki/File:Oceanfront_beach_rental_(26978149970).jpg),
+de Matthew Trudeau Photography, CC0.
 
 Arma principal: KRISS Vector de **Rajil Jose Macatangay**, do gun pack do 3D
 Model Haven ([arquivo](https://archive.org/details/gun_models.7z)), CC0.

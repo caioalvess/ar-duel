@@ -1,296 +1,226 @@
-# AR Duel — linguagem visual
+# PXL DUEL: linguagem visual
 
-DOOM é a identidade, não a paleta. A diferença entre as duas leituras é a
-diferença entre uma peça de museu e um jogo de 2027, e a primeira versão
-deste arquivo errou a leitura: prendeu tudo ao PLAYPAL e à STBAR, replicou
-uma chapa de aço cinza de 1993 pixel por pixel e produziu uma tela sem luz,
-sem escala e de um tom só.
-
-Este arquivo é o contrato. Tela nova respeita o que está aqui ou muda o que
+Este arquivo é o contrato. Tela nova respeita o que está aqui, ou muda o que
 está aqui, de propósito.
 
----
+**A regra inteira:** a câmera é de quem está jogando, e ninguém mexe nela. O que
+é do jogo (arma, monstro, portal, tiro, sangue) tem as próprias cores, vivas, com
+uma linha escura em volta. O que se lê e se aperta é azul, papel e laranja, e
+laranja é o que se aperta.
 
-## Direção
+Duas versões deste arquivo foram reprovadas antes desta. A primeira usava o DOOM
+como desculpa para tela escura. A segunda pintava a câmera e o jogo inteiro de
+azul: o que ele tinha gostado era o estilo dos menus e dos painéis, não a sala
+azul. DOOM é a identidade, não é a paleta.
 
-**Inferno visto através de vidro moderno.**
+## As cores da interface
 
-Três camadas, sempre nesta ordem de profundidade:
+Vivem em dois lugares e têm de dizer a mesma coisa: `client/src/ink.js` (`INK`) e
+o `:root` de `client/styles.css`.
 
-1. **O mundo.** Pedra quente ladrilhada, e fogo subindo do chão.
-2. **O vidro.** Painéis quase pretos, chanfrados, com uma aresta acesa.
-3. **A cor.** Toda ela nas arestas, nos brilhos e no conteúdo — nunca em
-   área grande.
-
-A regra que mais importa: **painel grande não tem cor**. A versão anterior
-pintava o painel de cinza-aço, e como o painel era a maior área da tela, a
-tela inteira era cinza. Painel escuro deixa o fogo atravessar e devolve toda
-a cor para onde ela pesa.
-
-### De onde veio
-
-- **DOOM 1993**, lido do `freedoom2.wad`: as letras, os números, os sprites,
-  o efeito de fogo e as matizes de origem.
-- **`nintendo-2001`** (design-md-library), pelo ramo, para o vocabulário de
-  relevo — e ele continua valendo só no que é borda dura.
-- **DOOM Eternal**, pelo sistema de cor: o perfil padrão de interface dele é
-  **verde-e-laranja**, e cada recurso é codificado por cor para ser lido em
-  uma fração de segundo. Foi daí que veio a decisão mais importante aqui.
-
----
-
-## Cor
-
-### O complemento frio é a virada
-
-Tudo neste jogo era quente ou neutro: vermelho, laranja, marrom, cinza. Sem
-nada para empurrar contra, nada canta — o vermelho só parece quente ao lado
-de algo frio. Entraram duas cores frias e elas carregam significado:
-
-| matiz | token | significa |
+| nome | valor | para quê |
 | --- | --- | --- |
-| verde-tóxico | `--tox` `#7bff52` | seguir, confirmar, vivo, saúde |
-| ciano-plasma | `--plasma` `#3bd7ff` | informação, entrada, duelo, mira |
-| fogo | `--hell` `#ff3b14` | o mundo, perigo, invasão, a marca |
-| âmbar | `--amber` `#ffc531` | munição, seleção |
-| brasa | `--ember` `#ff9b3b` | secundário quente |
+| azul | `#2417c9` | painel, botão de apoio, medidor de vida e de munição |
+| escuro | `#120a63` | texto sobre papel e sobre laranja, linha da mira |
+| laranja | `#ff4a26` | o que se aperta, e a mira quando há alguém nela |
+| papel | `#f4f2ff` | contorno, face dos botões claros, a mira |
+| gasto | `#cfcbf5` | a parte vazia de um medidor |
+| sangue | `#c8102e` | só a cortina de quando você cai, com `#8c0a2c` onde é grosso e `#e8415c` onde a luz pega |
+| noite | `#1b1033` | o que sobra em volta da câmera, e a linha em volta da arte |
 
-As matizes são do DOOM; a saturação é desta década. Uma paleta de 1993 foi
-misturada para um CRT mostrando 256 cores ao mesmo tempo — repetir isso
-literalmente num OLED não é fidelidade, é só apagado.
-
-### Regra de uso
-
-**Cor é função, nunca enfeite.** Se uma cor nova entrar, ela precisa
-significar alguma coisa que nenhuma das cinco já significa.
-
-- Verde nunca aparece num caminho de volta. Verde quer dizer seguir.
-- Frio é informação, quente é o mundo.
-- Cada arma carrega a cor da munição que ela consome: balas âmbar,
-  cartuchos fogo, células plasma, e a motosserra — que não gasta nada — é a
-  única coisa verde do arsenal. A legenda embaixo do nome (`balas`,
-  `celulas`...) é o que transforma esse código em algo que se aprende sem
-  legenda nenhuma.
-
-### Fundo
-
-| token | valor |
-| --- | --- |
-| `--ground` | `#0b0a09` |
-| `--panel-solid` | `#0c0908` |
-| pedra | `assets/doom/ui/rock.png` (RROCK16), ladrilhada a 128px = 2x exato |
-
-Duas fontes de luz no `#start`: uma lavagem quente caindo do topo e o fogo
-jogando laranja de baixo. É isso que dá direção e forma; antes a tela era
-uniformemente escura e nada tinha sombra de lugar nenhum.
-
----
-
-## O fogo
-
-`client/src/fire.js`. O efeito de fogo dos ports de console do DOOM, a regra
-real e não uma imitação: cada célula pega a de baixo, perde zero ou um
-degrau de calor, e cai uma coluna para o lado. Quinze linhas.
-
-A escada que ele sobe são as rampas 11, 13 e 14 do PLAYPAL ordenadas por
-luminância: 40 degraus de preto até branco. Toda cor que o fogo pode ter é
-uma cor que o DOOM enviou.
-
-Três números decidem o visual, e todos foram medidos:
-
-| nome | valor | por quê |
+| par | contraste | precisa de |
 | --- | --- | --- |
-| `ROWS` | 80 | a 56 o calor não se gastava antes de acabar a tela e a base ficava branca; a 80 a escada é consumida quase exatamente na altura |
-| `COOL` | 0.34 | a 0.5 o fogo morria cedo e sobravam faíscas isoladas |
-| `CELL_PX` | 2.4 | o número de colunas segue a largura da janela, senão 160 colunas viram blocos de 9px num monitor |
+| escuro no laranja (botão) | 5,0 | 4,5 |
+| papel no azul (painel) | 9,3 | 4,5 |
+| papel no sangue | 5,3 | 4,5 |
+| papel na linha escura (mira) | 15,2 | 3 |
+| laranja no papel (nome do jogo e da arma, mira no alvo) | 3,03 | 3, é grande |
+| azul no laranja (número do fim) | 3,07 | 3, é grande |
 
-E duas armadilhas pagas:
+O laranja era `#ff4f2b` e dava 2,96 no papel. Se ele mudar de novo, conferir as
+duas últimas linhas: uma sobe quando a outra desce, e a folga é essa.
 
-- **Ele nasce aceso.** O calor sobe uma linha por quadro, então partir frio
-  levava 2,3 s para chegar à altura cheia — o menu abria com uma linha de
-  faíscas crescendo, que parece carregamento. `settle()` roda as passagens
-  antes do primeiro quadro.
-- **`mix-blend-mode: screen` está proibido aqui.** Clarear uma textura
-  brilhante sobre uma página escura achata tudo: as chamas perdem a borda e
-  o rodapé vira névoa amarela. Alfa comum preserva a forma.
+## A câmera
 
-O fogo **para** quando a partida começa (`fire.stop()` antes do `onStart`). O
-orçamento do menu não é o do jogo. Medido: 60 fps com ele rodando.
+Na partida ela é um `<video>` e mais nada. Não pode ter filtro, tinta, véu,
+vinheta, luz de portal, clarão de tiro nem marca em cima de quem ela achou. O que
+o jogo desenha fica na frente dela e tem borda.
 
----
+Dá para conferir: `bancada-visual/_mira_camera.js` tira a mesma imagem com e sem
+as camadas do jogo, e fora do que está desenhado os pontos têm de ser idênticos.
 
-## Forma: o slab
+Quem diz que há alguém para acertar é a mira. Clara com linha escura quando não
+há; laranja, mais fechada e com um ponto no meio quando há.
 
-Todo painel, carta, botão de menu e célula de HUD é a mesma coisa — um
-**slab**: vidro quase preto, canto chanfrado, uma aresta acesa.
+## A arte do jogo
 
-Dois pseudo-elementos com o **mesmo** `clip-path`. O de fora fica 1,5px
-saliente e carrega o acento; o de dentro cobre tudo menos essa borda. É
-assim que se consegue uma borda chanfrada de qualquer cor, inclusive um
-gradiente — `border` não faz isso, porque o `clip-path` corta a borda junto
-com o resto.
+É a do Freedoom, pixel por pixel, nas cores em que foi pintada. Foi pintada para
+um corredor escuro, então cada figura é vestida ao carregar (`PRINT`, em
+`client/src/ink.js`):
 
-O chanfro não é enfeite. Retângulo lê como carta de site, não importa o que
-esteja dentro; canto cortado lê como chapa usinada, e custa um polígono.
+| | brilho | cor | linha em volta |
+| --- | --- | --- | --- |
+| monstro | 1,15 | 1,1 | noite |
+| arma | 1,1 | 1,1 | noite |
+| arma com o próprio tiro nela | 1,26 | 1,1 | noite |
+| fogo | 1,15 | 1 | `#ffd38d` |
+| plasma | 1,15 | 1 | `#c3e6ff` |
+| sangue | 1,1 | 1,1 | nenhuma, seria mais linha que sangue |
 
-A aresta é um gradiente a 152°: forte onde a luz principal bate (topo
-esquerdo), some no meio, e volta fraca embaixo à direita onde o fogo
-reflete. Todo slab da tela é iluminado do mesmo lugar, e é isso que os faz
-parecerem objetos numa sala em vez de retângulos numa página.
+A linha é o que faz um monstro marrom existir na frente de um sofá marrom. O que
+queima leva linha clara. Sombra no chão é a única coisa meio transparente: no
+piso de verdade, uma opaca vira um buraco.
 
-Os três botões redondos do jogo continuam redondos — é o polegar, não o
-DOOM. Eles entram no sistema pelo **anel aceso** em vez do chanfro: gatilho
-fogo, recarga âmbar, mira plasma.
+O portal vai do creme na borda até o roxo escuro no meio, que é de onde sai o
+próximo (`RAMP`, em `client/src/portal.js`). Existe em dois lugares, no chip
+gráfico e no menu, e as duas receitas têm de mudar juntas.
 
-### Botão: barra, não moldura
+## A sala dos menus
 
-Painel ganha moldura. **Botão não.** Um fio fino e igual em volta inteira
-não tem direção, não tem massa e não tem peso: lê como o esboço de um
-controle, não como um controle. E era o mesmo tratamento do painel que o
-contém, então os dois eram feitos do mesmo nada.
+Antes de alguém apertar Jogar não existe câmera. O que está atrás dos menus é uma
+foto de sala ao entardecer, reduzida a 26 cores e em pontos quadrados
+(`client/src/room.js`), com a luz do portal quando há um. Ela nunca aparece numa
+partida.
 
-O acento vira uma **barra sólida na aresta de ataque**, que se derrama na
-face e morre a dois terços. Isso dá um lado de onde a luz vem, uma direção
-de leitura e uma superfície de verdade. O chanfro sozinho carrega a
-silhueta.
+## As peças
 
-- Apertado, a lavagem **inunda a face inteira** em vez de morrer no meio.
-  O botão acende debaixo do dedo; celular não tem hover, e dimmer não é
-  retorno.
-- O brilho é `filter: drop-shadow`, nunca `box-shadow`: a forma mora no
-  `clip-path` de um pseudo-elemento, e `box-shadow` desenharia o retângulo
-  que o elemento tecnicamente é.
-- O `#btn-start` tem a barra mais larga e guarda um brilho em repouso. É o
-  fim do fluxo inteiro e deve parecer o fim do fluxo inteiro.
-- A barra é o que dá forma ao botão, então ela é **borda com significado** e
-  deve 3:1. Medido: tox 13,99:1, fogo 5,06:1, plasma 10,62:1, osso 5,58:1.
+Um canto só para tudo: dois degraus de quatro pixels (`--cut`). Sem desfoque, sem
+transparência em painel, sem degradê que não seja pontilhado, e sem sombra que
+não seja uma segunda folha de tinta.
 
-### Campo: poço com barra
-
-Campo é um buraco com uma linha embaixo, não uma caixa com contorno. A
-caixa contornada tinha o mesmo defeito do botão, e aqui ainda disputava com
-o anel de foco dourado o mesmo trabalho. Poço rebaixado, barra de 3px
-embaixo, e o foco engrossa e acende **a própria barra** — uma forma só, um
-sinal só.
-
-O preenchimento do poço é **opaco**. Translúcido, o brilho do foco acendia
-por trás e a cavidade inteira ficava verde-oliva.
-
-### Sombra
-
-Bisel duro para relevo; **sombra borrada só para sombra projetada**, e só
-onde um objeto realmente flutua na frente da sala (os painéis dos passos e
-as células do HUD). Nunca para simular relevo.
-
----
-
-## Espaçamento
-
-Escala de quatro pixels, e ela é a única fonte do ritmo:
-
-| token | valor | onde |
+| peça | classe | regra |
 | --- | --- | --- |
-| `--s1` | 4px | — |
-| `--s2` | 8px | etiqueta → título, legenda → corpo |
-| `--s3` | 12px | fita → etiqueta, título → régua, gap de lista |
-| `--s4` | 16px | padding lateral do painel |
-| `--s5` | 24px | padding vertical, bloco → bloco, régua → conteúdo |
-| `--s6` | 32px | marca → menu, na tela de título |
+| etiqueta | `.plate` | azul com letra papel. Informa, não se aperta |
+| tecla | `.key` | papel com linha azul. Traz o próprio contorno, porque fica sobre parede clara |
+| ação principal | `.go` | laranja. Uma por tela |
+| ação de apoio | `.second`, `.small` | papel ou azul |
+| folha | `.sheet` | papel com a segunda folha azul atrás |
+| classificação | `.ranking` | a sua linha invertida |
 
-Antes disso existiam **dez** espaços verticais distintos nas quatro telas —
-0, 4, 12, 14, 15, 18, 20, 22, 24 e 44 — e quatro deles fora de qualquer
-grade. Ninguém decidiu aqueles números; eles se acumularam. Agora são cinco
-valores, todos na escala.
+Letra: Handjet. Peso 900 em número e em caixa alta, 500 a 700 em tudo que tem
+minúscula, e nome em lista em 500. O zero vem de um segundo arquivo, porque o da
+Handjet é cortado e parece um oito. Português com acento, sempre. Instrução em
+caixa alta, nunca.
 
-Duas armadilhas que apareceram na medição:
+O botão principal conta o que está esperando, uma frase de cada vez: `Abrindo…`,
+`Quase pronto…` e, se passar de três segundos, `Só na 1ª vez…`. Deitado cabem 16
+letras nele, e nenhuma frase mexe no formulário em volta.
 
-- **Margens somam em coluna flex.** Onde o `.menu` seguia direto o título, o
-  `margin-bottom` do título e o `margin-top` do menu viravam 48 — e só
-  naquela tela. `.step h2 + .menu { margin-top: 0 }`.
-- **`.menu.modes { gap }` estava declarado duas vezes**, e a segunda ganhava.
-  O valor que eu tinha "arrumado" nascia morto.
+## O que aparece em cada modo
 
----
+| | Invasão | Duelo |
+| --- | --- | --- |
+| antes | arma | sala com o código QR, quem está dentro, nome e arma |
+| no alto, à esquerda | `Onda 3` | os três primeiros, e você sempre |
+| no alto, no meio | vida: o número e dez marcas | igual |
+| na tecla de recarregar | tiros que restam | igual |
+| no centro | a mira, e mais nada | igual |
+| quando cai | fim: até que onda chegou | o sangue desce com os segundos que faltam e quem derrubou; acabou, toca na tela e volta |
+| fim | número da onda | sua posição e a lista de todos |
 
-## Tipografia
+São de 2 a 8 pessoas no duelo. Toda tela dele é desenhada com oito nomes antes de
+ser aprovada com dois.
 
-Contraste de escala é metade do que faz uma tela parecer desenhada.
+A cortina de sangue é o relógio: ela desce num passo constante, então o quanto
+ainda dá para ver da sala é o quanto falta. O que desce é uma figura inteira, a
+cachoeira de sangue do DOOM ainda escorrendo e o rosto caído do soldado, e na volta
+tudo derrete junto. O rosto só aparece até onde o sangue já chegou.
 
-- **A marca e os títulos**: fonte do WAD, desenhada glifo a glifo, enorme,
-  com bloom em quatro camadas (núcleo quente, névoa média, lavagem larga,
-  deslocamento preto duro). Um brilho vermelho só lê como borrão.
-- **Micro-etiquetas**: monoespaçada, 8–9px, `letter-spacing` entre .22em e
-  .26em, na cor do acento. `PASSO 03 / ARSENAL`, `BALAS`, `SAUDE`.
-- **Cópia explicativa**: fonte do sistema, minúscula. A do DOOM não tem
-  minúscula nem acento, e gritar instrução em português é pior que quebrar
-  o personagem por duas linhas.
+Caído, o placar continua à vista e o que não responde some: arma, tecla de recarga
+e mira. Quando dá para voltar, o número vira uma placa laranja com `Toque para
+voltar`. Quem responde é a tela inteira; a placa é quem avisa. Laranja em cima de
+sangue são dois vermelhos, por isso ela tem a segunda folha de tinta embaixo.
 
----
+## Lugar das coisas
 
-## Detalhe
+- **Em cima se lê, embaixo se aperta, no meio se joga.** Vida e tiros já ficaram em
+  dois arcos em volta da mira, com a razão de que o olho já está ali. Quem você
+  está mirando também: eram 180 px numa tela de 390, em cima do monstro.
+- A cruz é o centro de tudo: 42% da altura deitado, o meio em pé. O cano da arma
+  fica na linha dela.
+- O centro só recebe o que impede de atirar, e só enquanto impede: na recarga a cruz
+  vira um anel do mesmo tamanho dela, que fecha em 16 passos.
+- Os tiros ficam na tecla que recarrega. A seta em volta do número é o pente: esvazia
+  a cada tiro e dá a volta na recarga. Com um quarto do pente a tecla fica laranja,
+  que é a cor do que se aperta.
+- A mira da espingarda tem quatro marcas, como a outra: os colchetes são os braços
+  dos lados e ficam onde cai metade do chumbo.
+- **Nada fica em cima da arma.** Nem botão, nem aviso, em nenhuma tela. Em pé, o
+  que há para dizer fica acima dela.
+- **A tela de início muda com o celular.** Deitado, os dois modos ficam um de cada
+  lado da arma. Em pé não há arma, nem mira, nem aviso de mirar: os modos ficam um
+  embaixo do outro e cada um virado para um lado, figura de um lado e nome do
+  outro. Placa e figura do mesmo modo se encostam; os dois modos, nunca. Lado a
+  lado em 390 px sobravam 6 px entre eles.
+- Em pé, tudo no início sai de uma medida só, `--art`, a largura da figura.
+- O tiro é a tela inteira. Sem giroscópio a tela é o que gira você, e aí existe
+  um botão `Fogo`.
+- Cada aviso tem um canto: placar à esquerda, quem caiu à direita, conexão
+  abaixo do placar, dica no meio, embaixo da vida. Em pé só cabe uma pilha, e ela
+  fica no alto. Dica tem uma linha só: até 38 letras.
+- Tudo respeita `--left`, `--right`, `--top` e `--bottom`, que já trazem o recorte
+  da câmera. Altura nunca é `100%`: vem de `view.js`.
 
-Poucos, e cada um com motivo:
+Telas em que tem de caber: 844×326 (o iPhone deitado, no Safari), 844×280 (com
+as barras abertas), 844×390 e 390×844 (pelo ícone da tela de início), 390×699,
+667×270, 375×553 e 1180×820. A de início, a sala e a de voltar, em pé, também em
+320×454 (iPhone pequeno com o zoom de tela ligado), 360×640, 430×739, 430×932 e
+820×1106. Nome de jogador tem até 14 letras e cabe numa linha em todas.
 
-- **Fita de risco** no topo de cada painel. Três pixels e a tela para de
-  parecer documento.
-- **Pontos do carrossel girados a 45°**, para lerem como rebites e não como
-  um widget de site.
-- **Vitrine iluminada**: a arma projeta a própria cor no poço atrás dela.
-- **Faixa do nome** tingida pela cor da arma, em vez de mais uma barra preta.
+## Movimento e luz
 
----
+- Movimento em degraus, como sprite: `steps()`, nunca curva suave.
+- Dano é uma moldura laranja que engrossa e escorre. Nunca a tela inteira
+  piscando: a metralhadora leva a mais de três por segundo.
+- O clarão clareia a arma em um degrau só, menos de 0,1 de luminância, e a sala
+  em nada. Mesma razão.
+- Monstro atingido não pisca. Quem diz que acertou é o sangue, o X na mira e a
+  cara de dor.
+- **Sangue cai e some.** Ele é da sala, não da tela: sai de onde o tiro pegou, cai
+  até o chão e fica no lugar quando o celular vira. Nada dele fica parado no ar.
+- **Escolher o modo é um tiro só, igual nos dois.** Mesma placa que salta, mesmo
+  clarão, mesmo tempo (480 ms) e o som da arma até o fim, com a recarga. O que for
+  pesado (abrir a sala, ligar o leitor) espera a tela nova aparecer.
+- A cachoeira da cortina anda um quadradinho a cada 70 ms. A do DOOM pula 32 de uma
+  vez, quatro vezes por segundo: numa parede no fim do corredor é bonito, na tela
+  inteira e em vermelho é um pisca-pisca.
+- Bola de fogo que estoura em você ocupa no máximo um quinto da tela, porque elas
+  vêm de duas e três em rajada. Já cobriu tudo, por meio segundo.
+- Quem atira fica longe, e o que ele atira se vê vindo. Monstro grande em cima da
+  mira é só o demônio, que veio morder.
+- Nada é repintado para ficar igual. Peça nova que mora na tela da arma passa pelo
+  `Sheet`; camada que esvazia some.
+- Com "reduzir movimento" ligado, o portal da tela de início fica parado e as
+  animações da página somem.
 
-## Legibilidade
+## Acesso
 
-A única regra herdada que atravessou tudo:
-
-> Texto sobre a câmera nunca depende de sombra. Sombra escura sob texto
-> claro some contra uma parede branca.
-
-Tudo que carrega número no jogo mora numa célula opaca. Medido sobre o vidro
-(`#0a0707`):
-
-| par | medida |
-| --- | --- |
-| etiqueta SAUDE (`--tox`) | 15,55:1 |
-| etiqueta MUNICAO (`--amber`) | 12,69:1 |
-| legenda CELULAS (`--plasma`) | 11,80:1 |
-| micro-etiqueta PASSO (`--hell`) | 5,63:1 |
-| descrição (`--tan`) | 12,59:1 |
-| rótulo DANO | 6,59:1 |
-| número vermelho no poço | 4,65:1 |
-| aresta do VOLTAR | 3,39:1 |
-
-A aresta do VOLTAR estava em 2,21:1 com alfa .28. Ela é a **única** coisa
-que dá forma àquele botão — a letra dentro é sprite e flutua — então é
-borda com significado e deve 3:1. Alfa .40 resolve.
-
----
+- Foco visível em tudo que se aperta: a peça inverte para o escuro. Num canto
+  recortado, um anel retangular em volta lê como erro.
+- Botão só com figura tem `aria-label`; aviso que muda sozinho tem `role=status`.
+- Alvo de toque de 44 px para cima.
+- O menu deixa ampliar com os dedos. Só a partida trava o gesto.
 
 ## Armadilhas já pagas
 
-- **`> *` não alcança nó de texto.** `.slab > * { z-index: 1 }` levanta
-  elementos filhos, e o toast inteiro é um nó de texto: a frase ficou atrás
-  do vidro e sumiu. A correção que cobre os dois casos é `z-index: -1` nos
-  pseudos, que dentro de um contexto de empilhamento pinta acima do fundo do
-  elemento e abaixo de todo o conteúdo.
-- **Especificidade do acento.** O grupo define `--accent` em `.menu button`
-  — (0,1,1). Um seletor de atributo puro é (0,1,0) e perde, então todo botão
-  continuou vermelho. E `.ghost` empatava com `[data-go]`, o que pintou o
-  VOLTAR de verde.
-- **Duas regras `.therm .fill`**, a antiga depois da nova. O gradiente na cor
-  da arma nasceu morto.
-- **`.gun-card` tinha dois `transition:`**; o segundo apagava o primeiro, e a
-  escala nunca animou.
-- **`.therm::before/::after` ficam em `left/right: -6px`**, fora da célula do
-  grid. Invadiam o rótulo e o número — era isso que deixava a carta
-  ilegível, não a cor.
-- **`#ammo b` e `#hp-text`** eram restos de quando vida e munição eram texto.
-  A etiqueta nova é um `<b>` e herdou 32px branco.
-- **`:hover` escrito como `background:`** apaga a imagem junto com a cor.
-- **Hierarquia por `opacity` é defeito, não hierarquia.** Sobre a câmera isso
-  não deixa quieto, deixa tingido: em sala verde o botão ficou verde.
-  Quietude aqui é um nível de elevação a menos.
-- **Anel de foco retangular em volta de campo chanfrado** desenha dois anéis
-  de formatos diferentes e lê como erro. Recolorir a própria aresta para
-  dourado e acendê-la é uma forma só e um sinal mais forte.
+- **Medidor perto da mira é medidor em cima do alvo.** Numa tela de computador os
+  dois cabem. Num celular, não.
+- **Botão claro em parede clara some.** Por isso `.key` tem linha própria.
+- **Texto sobre a câmera nunca depende de sombra.** Ou está numa peça, ou tem
+  contorno de papel desenhado.
+- **Mira laranja o tempo todo não diz nada.** Funcionava com a sala azul. Numa
+  sala de verdade ela só fica laranja quando há alguém.
+- **Trocar de arma no meio do tiro** deixava metade de uma e metade da outra. A
+  antiga fica na mão até a nova estar inteira.
+- **Uma leitura ruim não é conexão lenta.** O aviso espera cinco segundos.
+- **Som de arma tem canal próprio.** Levantar a arma na tela seguinte cortava o tiro
+  que tinha aberto ela. Hoje quem levanta só cala o que fica em laço.
+- **Acima do peso 700 o pingo do i encosta na haste.** Caio virava Calo, e em letra
+  de 56 px na tela de quem ele derrubou.
+- **O último quadro de uma morte tem que ter fim.** O da caveira voadora é um anel
+  de sangue, e ficou seis segundos parado a um metro do chão.
+- **O que está guardado num canvas some** quando o iPhone passa um tempo em outro
+  app, sem erro nenhum. Quem guarda um desenho diz a `keep()`, em
+  `client/src/ink.js`, como refazer.
+- **"10 m" e "1,8 m" levam espaço que não quebra**, senão a unidade cai sozinha na
+  linha de baixo.

@@ -4,9 +4,13 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import qrcode from 'qrcode-terminal';
 import { Room } from './room.js';
+import { homeCert } from './cert.js';
+import { CONFIG } from '../shared/config.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -15,7 +19,7 @@ const SHARED = path.join(ROOT, 'shared');
 
 const PORT = Number(process.env.PORT || 8080);
 const USE_TLS = process.argv.includes('--lan') || process.argv.includes('--tls');
-const MAX_PER_ROOM = 8;   // one marker pair per slot
+const MAX_PER_ROOM = CONFIG.player.maxPlayers;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -31,8 +35,9 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
   '.wasm': 'application/wasm',
+  '.wav': 'audio/wav',
+  '.woff2': 'font/woff2',
   '.tflite': 'application/octet-stream',
-  '.mjs': 'text/javascript; charset=utf-8',
 };
 
 // The vision runtime is 13 MB of WebAssembly and the model another 4.4 MB.
@@ -105,7 +110,41 @@ function serveStatic(req, res) {
   });
 }
 
+/**
+ * The code the other phones point at, as rows of ones and zeroes.
+ *
+ * Drawn by the page, in the page's own ink. The address it holds is the one
+ * the page was opened by and not one worked out here: behind a tunnel this
+ * process has no idea what it is called from outside.
+ */
+const require = createRequire(import.meta.url);
+const QRCode = require('qrcode-terminal/vendor/QRCode');
+const { M } = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
+
+function qrRows(text) {
+  const qr = new QRCode(-1, M);
+  qr.addData(text);
+  qr.make();
+  return qr.modules.map((row) => row.map((on) => (on ? '1' : '0')).join(''));
+}
+
+function serveQr(req, res) {
+  const text = new URL(req.url, 'http://x').searchParams.get('t') || '';
+  // Longer than any address this game can have, and the encoder gives up
+  // rather loudly past what a code can hold.
+  if (!text || text.length > 200) {
+    res.writeHead(400).end('bad text');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=3600' });
+  res.end(JSON.stringify(qrRows(text)));
+}
+
 function handler(req, res) {
+  if (req.url.startsWith('/qr?')) {
+    serveQr(req, res);
+    return;
+  }
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, players: totalPlayers(), rooms: rooms.length }));
@@ -116,27 +155,8 @@ function handler(req, res) {
 
 // ---------------------------------------------------------------- server
 
-let server;
-if (USE_TLS) {
-  const { default: selfsigned } = await import('selfsigned');
-  const pems = selfsigned.generate([{ name: 'commonName', value: 'ar-duel.local' }], {
-    days: 365,
-    keySize: 2048,
-    extensions: [
-      {
-        name: 'subjectAltName',
-        altNames: [
-          { type: 2, value: 'localhost' },
-          { type: 7, ip: '127.0.0.1' },
-          ...localIPs().map((ip) => ({ type: 7, ip })),
-        ],
-      },
-    ],
-  });
-  server = https.createServer({ key: pems.private, cert: pems.cert }, handler);
-} else {
-  server = http.createServer(handler);
-}
+const home = USE_TLS ? await homeCert(localIPs()) : null;
+const server = home ? https.createServer({ key: home.key, cert: home.cert }, handler) : http.createServer(handler);
 
 // ---------------------------------------------------------------- matchmaking
 
@@ -163,9 +183,11 @@ function pickRoom() {
 
 const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: false });
 
-wss.on('connection', (ws) => {
-  const room = pickRoom();
-  const player = room.add(ws);
+wss.on('connection', (ws, req) => {
+  // Whoever was cut off goes back to the people they were playing with.
+  const key = new URL(req.url, 'http://x').searchParams.get('k') || '';
+  const room = rooms.find((r) => key && r.knows(key)) || pickRoom();
+  const player = room.add(ws, key);
   ws.isAlive = true;
 
   ws.on('message', (data) => {
@@ -183,7 +205,7 @@ wss.on('connection', (ws) => {
   });
   ws.on('error', () => ws.terminate());
   ws.on('close', () => {
-    room.remove(player.id);
+    if (!room.remove(player.id)) return;
     log(`- ${player.name} left ${room.name} (${totalPlayers()} online)`);
   });
 
@@ -204,14 +226,15 @@ setInterval(() => {
 
 // ---------------------------------------------------------------- boot
 
+/** The Wi-Fi first: it is the one the phones are on. */
 function localIPs() {
   const out = [];
-  for (const list of Object.values(os.networkInterfaces())) {
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
     for (const ni of list || []) {
-      if (ni.family === 'IPv4' && !ni.internal) out.push(ni.address);
+      if (ni.family === 'IPv4' && !ni.internal) out.push({ ip: ni.address, wifi: /wi-?fi|wlan|wlp|^en0$/i.test(name) });
     }
   }
-  return out;
+  return out.sort((a, b) => b.wifi - a.wifi).map((o) => o.ip);
 }
 
 function log(...a) {
@@ -223,11 +246,19 @@ function log(...a) {
 }
 
 server.listen(PORT, '0.0.0.0', () => {
-  const scheme = USE_TLS ? 'https' : 'http';
+  const scheme = home ? 'https' : 'http';
+  const links = localIPs().map((ip) => `${scheme}://${home ? home.name(ip) : ip}:${PORT}`);
   console.log('');
-  console.log('  AR DUEL server');
+  console.log('  PXL DUEL server');
   console.log(`  local   ${scheme}://localhost:${PORT}`);
-  for (const ip of localIPs()) console.log(`  lan     ${scheme}://${ip}:${PORT}`);
-  if (!USE_TLS) console.log('  note    phones need HTTPS for the camera: use npm run dev (tunnel) or npm run lan');
+  for (const link of links) console.log('  lan     ' + link);
+  if (!home) console.log('  note    phones need HTTPS for the camera: use npm run dev (tunnel) or npm run lan');
   console.log('');
+  if (!home || !links.length) return;
+  if (!home.trusted) console.log('  note    no internet, so the phone will ask before opening it: go on anyway');
+  qrcode.generate(links[0], { small: true }, (qr) => {
+    console.log(qr.split('\n').map((l) => '  ' + l).join('\n'));
+    console.log('  Scan it with every phone on this Wi-Fi: ' + links[0]);
+    console.log('');
+  });
 });

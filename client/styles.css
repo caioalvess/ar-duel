@@ -1,2140 +1,880 @@
-/* AR Duel HUD. Everything that animates uses transform/opacity only so the
-   compositor handles it and the render thread stays free for the game. */
+/* PXL DUEL. The contract is in DESIGN.md; the short of it:
 
-/* Direction: DOOM's own STBAR, sampled out of the WAD, with the elevation
-   vocabulary of `nintendo-2001` from the design-md library. The contract is
-   in DESIGN.md at the root; the short version is that depth here is physical
-   bevel simulation and never a blurred drop shadow, and that every colour
-   comes off a PLAYPAL ramp.
+     What you read and press is blue, paper and orange, and orange is what
+     you press. The game's own art keeps its own colours. The camera keeps
+     its own too: nothing here may put a filter, a tint or a veil on it while
+     a match is on. Red is your own blood, and only when you are down.
 
-   What was here before was ClickHouse crossed with SpaceX, and one rule out
-   of it survives untouched because it is still true:
+   Everything has the same stepped corner, there is no blur, no gradient that
+   is not a dither, and no shadow that is not a second sheet of ink. */
 
-     Text over the camera feed never relies on a shadow. A dark shadow under
-     light text disappears against a white wall, which is exactly where the
-     health number used to vanish. Anything carrying a number sits on an
-     opaque cell instead, so its contrast is a property of the cell and not
-     of whatever the player happens to be pointing at.
+@font-face {
+  font-family: Handjet;
+  src: url(assets/fonts/handjet.woff2) format('woff2');
+  font-weight: 100 900;
+  font-display: block;
+}
 
-   The steel plate honours that better than the translucent chip did: #2f2f2f
-   is opaque, so the red on it is the same contrast in every room. */
+/* Handjet slashes its zero, which at this size reads as an eight. */
+@font-face {
+  font-family: Zero;
+  src: url(assets/fonts/handjet-zero.woff2) format('woff2');
+  font-weight: 400 900;
+  font-display: block;
+  unicode-range: U+30;
+}
+
 :root {
-  --ground: #0b0a09;
+  --blue: #2417c9;
+  --deep: #120a63;
+  --hot: #ff4a26;
+  --paper: #f4f2ff;
+  --spent: #cfcbf5;
+  /* What is behind everything, and round the edges of the camera. */
+  --night: #1b1033;
+  --blood: #c8102e;
+  --blood-dark: #8c0a2c;
 
-  /* ---- the steel, sampled straight off STBAR. The percentages are how
-     much of the original 320x32 bar each one actually covers, which is why
-     these three and not three others. */
-  /* Two rungs darker than the bar they came off. STBAR lives at the bottom
-     of a lit screen; here the panel is the brightest thing against a dark
-     room, and at the original value it out-shouted the red title above it.
-     Two rungs is a move along DOOM's own grey ramp, not a new colour. */
-  --plate: #232323;          /* 26% of STBAR, stepped down from #2f2f2f */
-  --plate-lit: #2f2f2f;      /* 24%, from #373737 */
-  --plate-face: #373737;     /*  9%, from #3b3b3b */
-  --bevel-hi: #777777;   /* um degrau acima do #6b6b6b da STBAR: a aresta
-                            do bisel passava raspando em 2,95:1 */
-  --bevel-hi-2: #838383;
-  --bevel-lo: #1b1b1b;
-  --bevel-lo-2: #0b0b0b;
-  --well: #131313;
+  /* Two steps of four pixels off every corner. */
+  --cut: polygon(
+    8px 0, calc(100% - 8px) 0, calc(100% - 8px) 4px, calc(100% - 4px) 4px,
+    calc(100% - 4px) 8px, 100% 8px, 100% calc(100% - 8px),
+    calc(100% - 4px) calc(100% - 8px), calc(100% - 4px) calc(100% - 4px),
+    calc(100% - 8px) calc(100% - 4px), calc(100% - 8px) 100%, 8px 100%,
+    8px calc(100% - 4px), 4px calc(100% - 4px), 4px calc(100% - 8px),
+    0 calc(100% - 8px), 0 8px, 4px 8px, 4px 4px, 8px 4px);
 
-  /* ---- PLAYPAL. Row numbers are the ramp in DOOM's palette; nothing here
-     was picked by eye. The old sheet had one hue and a near-black, which is
-     why every screen came out the same temperature. */
-  --red: #ff0000;            /* 11 */
-  --red-dim: #b30000;
-  --red-deep: #670000;
-  --bone: #ffebdf;           /*  3 */
-  --tan: #ffbf9b;
-  --brown: #875733;          /*  4 */
-  --gold: #ffff73;           /* 10 */
-  --gold-dim: #c39b2f;
-  --green: #77ff6f;          /*  7 */
-  --green-dim: #4b9f3f;
-  --blue: #3737ff;           /* 12 */
-  --orange: #ff8f3b;         /* 13 */
-  --engraved: #9f9f9f;       /*  5 — the STBAR label grey */
+  /* How near an edge anything gets. */
+  --left: max(14px, calc(env(safe-area-inset-left) + 6px));
+  --right: max(14px, calc(env(safe-area-inset-right) + 6px));
+  --top: max(12px, calc(env(safe-area-inset-top) + 4px));
+  --bottom: max(14px, env(safe-area-inset-bottom));
 
-  /* ---- The 2027 layer.
-     These are DOOM's hues taken off the PLAYPAL ramps and pushed out to what
-     a phone can actually show. A 1993 palette was mixed for a CRT running
-     256 colours at once; replaying it literally on an OLED is not fidelity,
-     it is just dull. The hue is DOOM's, the saturation is this decade's.
+  /* The part of the page that can be seen, written in pixels by view.js. No
+     layer gets to say `100%`: on a phone that is the layout viewport, which
+     may carry on under the browser's own bars and take the bottom of the gun
+     with it. What is here is only for the moment before the script has run. */
+  --view-x: 0px;
+  --view-y: 0px;
+  --view-w: 100%;
+  --view-h: 100dvh;
+  --page-h: 100dvh;
+  --face-end: 56dvh;
+  --eye: 50%;
+  --stage-y: 0px;
+  --stage-h: 100dvh;
 
-     The one genuinely new idea is `--tox`. Everything in this game was warm
-     or neutral — red, orange, brown, grey — so nothing had anything to push
-     against and the whole screen read as one note. A cold complement is what
-     makes the fire look hot. DOOM Eternal ships green-and-orange as its
-     DEFAULT UI profile for exactly this reason, and colour-codes every
-     resource so it can be read in a split second. Same idea, same job. */
-  --hell: #ff3b14;           /* 11 -> 13, the fire and the brand */
-  --hell-deep: #8b1400;
-  --ember: #ff9b3b;          /* 13, warm secondary */
-  --tox: #7bff52;            /*  7, pushed: go, alive, confirm */
-  --tox-deep: #1f6b17;
-  --plasma: #3bd7ff;         /* the plasma rifle's bolt: information, cold */
-  --amber: #ffc531;          /* 10, pushed: ammunition, selection */
-
-  /* Panels are near-black now, not steel. Grey was the largest area on the
-     screen, so the screen was grey — which is the single thing that kept
-     this looking like a museum piece. Dark lets the fire through and leaves
-     every bit of colour to the edges, the glows and the content. */
-  --panel-solid: #0c0908;
-  --cut: 13px;               /* the corner chamfer, the whole silhouette */
-
-  /* ---- Spacing, on a four-pixel scale.
-     Measured before this existed: ten distinct vertical gaps across four
-     screens — 0, 4, 12, 14, 15, 18, 20, 22, 24 and 44 — four of them off
-     any grid at all. Nobody decided those numbers; they accumulated. The
-     rhythm now comes from here and from nowhere else. */
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s5: 24px;
-  --s6: 32px;
-
-  /* ---- the four levels of elevation. Hard edges only: a blurred shadow is
-     a different material, and this one is stamped metal. */
-  --lift-plate: inset 1px 1px 0 var(--bevel-hi), inset -1px -1px 0 var(--bevel-lo-2);
-  --lift-well: inset 1px 1px 0 var(--bevel-lo-2), inset -1px -1px 0 var(--bevel-hi);
-  --lift-chip:
-    inset 1px 1px 0 var(--bevel-hi-2),
-    inset -1px -1px 0 var(--bevel-lo-2),
-    0 2px 0 var(--bevel-lo-2);
-  --lift-chip-down: inset 1px 1px 0 var(--bevel-lo-2), inset -1px -1px 0 var(--bevel-hi);
-
-  /* The plate texture: DOOM's own greys, in the proportions they occupy on
-     the real STBAR, laid down as seeded noise and snapped back onto the
-     palette. Every pixel in it is a colour the status bar actually uses.
-
-     It is noise and not a crop because a crop has layout. Two attempts
-     before this tiled real pixels — 24x16 mirrored, then the widest clean
-     54x16 run — and both grew a visible lattice the moment they repeated,
-     which reads as wallpaper rather than metal. Noise has nothing to
-     repeat, so it has no seam and no motif. Declared once: every surface
-     that is metal uses this exact pair. */
-  --steel: url(assets/doom/ui/plate.png);
-  --steel-size: 64px 64px;
-
-  --ink: #ffffff;
-  --body: var(--bone);
-  --muted: var(--tan);
-
-  --volt: var(--gold);
-  --danger: var(--red);
-  --warn: var(--orange);
-  --ok: var(--green);
-
-  --shadow: 0 2px 10px rgba(0, 0, 0, .85);
-  --chip-lift: 0 1px 3px rgba(0, 0, 0, .55);
-
-  /* DOOM has no rounded corner. The one exception is measured: the wells on
-     the original status bar are rounded by about two pixels. */
-  --r: 0px;
-  --r-well: 2px;
-  --pad: 14px;
+  /* A weapon's tab, and the room there is for its name: see screens.js. */
+  --tab: 52px;
+  --title: 60px;
 }
 
-/* ------------------------------------------------------------------ slab */
+*, *::before, *::after { box-sizing: border-box; }
 
-/* An angular slab: near-black glass with one lit edge.
- *
- * Two parts, drawn as two pseudo-elements with the SAME clip path. The outer
- * one sits a pixel and a half proud and carries the accent; the inner one
- * covers all but that rim. That is how you get a crisp chamfered border in
- * any colour, including a gradient — `border` cannot do it, because
- * clip-path cuts the border off with everything else.
- *
- * The chamfer is not decoration. A rectangle reads as a web card whatever
- * you put inside it; a cut corner reads as a machined faceplate, and it
- * costs one polygon.
- *
- * The edge gradient is a light source: bright where the key light hits
- * (top-left), gone across the middle, and a dim return at the bottom right
- * where the fire bounces back up. Every slab on screen is lit from the same
- * place, which is what makes them look like objects in one room instead of
- * rectangles on one page.
- */
-.slab,
-#step-name,
-#step-mode,
-#step-gun,
-.menu button,
-.gun-card,
-#vitals,
-#ammo .count,
-#toast,
-#killfeed div {
-  position: relative;
-  isolation: isolate;
-  --accent: var(--hell);
-  --edge: linear-gradient(152deg,
-    var(--accent) 0%,
-    rgba(255, 255, 255, .16) 22%,
-    rgba(255, 255, 255, .03) 46%,
-    transparent 62%,
-    color-mix(in srgb, var(--accent) 45%, transparent) 100%);
-}
-
-.slab > *,
-#step-name > *,
-#step-mode > *,
-#step-gun > *,
-.menu button > *,
-.gun-card > *,
-#vitals > *,
-#ammo .count > *,
-#toast > *,
-#killfeed div > * { position: relative; z-index: 1; }
-
-.slab::before,
-#step-name::before,
-#step-mode::before,
-#step-gun::before,
-.menu button::before,
-.gun-card::before,
-#vitals::before,
-#ammo .count::before,
-#toast::before,
-#killfeed div::before,
-.slab::after,
-#step-name::after,
-#step-mode::after,
-#step-gun::after,
-.menu button::after,
-.gun-card::after,
-#vitals::after,
-#ammo .count::after,
-#toast::after,
-#killfeed div::after {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  clip-path: polygon(
-    var(--cut) 0,
-    100% 0,
-    100% calc(100% - var(--cut)),
-    calc(100% - var(--cut)) 100%,
-    0 100%,
-    0 var(--cut));
-}
-
-.slab::before,
-#step-name::before,
-#step-mode::before,
-#step-gun::before,
-.menu button::before,
-.gun-card::before,
-#vitals::before,
-#ammo .count::before,
-#toast::before,
-#killfeed div::before { inset: -1.5px; background: var(--edge); z-index: -1; }
-
-.slab::after,
-#step-name::after,
-#step-mode::after,
-#step-gun::after,
-.menu button::after,
-.gun-card::after,
-#vitals::after,
-#ammo .count::after,
-#toast::after,
-#killfeed div::after {
-  inset: 0;
-  z-index: -1;
-  background:
-    linear-gradient(177deg,
-      color-mix(in srgb, var(--accent) 9%, transparent) 0%,
-      rgba(10, 7, 7, .80) 34%,
-      rgba(7, 5, 5, .90) 100%),
-    var(--panel-solid);
-}
-
-/* Level 1 and level 0, as the two things every surface in here is. */
-.steel {
-  background-color: var(--plate);
-  background-image: var(--steel);
-  background-size: var(--steel-size);
-  image-rendering: pixelated;
-  box-shadow: var(--lift-plate);
-}
-
-.sunk {
-  background: var(--well);
-  box-shadow: var(--lift-well);
-  border-radius: var(--r-well);
-}
-
-/* The STBAR's labels: AMMO, HEALTH, ARMOR, stamped into the plate rather
-   than printed on it. Raised rather than carved, which is a readability
-   call — carved means darker than the plate, and the plate is already dark.
-   Light grey with one hard dark edge underneath keeps the metal and keeps
-   5.2:1. */
-.cell-label {
-  display: block;
-  font: 800 8px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  letter-spacing: .22em;
-  color: var(--accent);
-  opacity: .9;
-}
-
-* { box-sizing: border-box; }
-
-html {
-  color-scheme: dark;
-}
+html { color-scheme: light; }
 
 html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #0a0a0a;
-  color: var(--ink);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  overscroll-behavior: none;
+  background: var(--night);
+  color: var(--deep);
+  font: 600 24px/1.02 Zero, Handjet, ui-monospace, monospace;
+  letter-spacing: .01em;
   font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: none;
-  overscroll-behavior: none;
+  -webkit-touch-callout: none;
 }
 
-#feed, #gl {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
+h1, h2, p, ol, dl, dd { margin: 0; padding: 0; }
+ol { list-style: none; }
+i { font-style: normal; }
+[hidden] { display: none !important; }
+[tabindex="-1"]:focus { outline: 0; }
 
-#feed {
-  object-fit: cover;
-  z-index: 0;
-  background: #0a0a0a;
-  transform: translateZ(0);
-}
-
-#gl { z-index: 1; }
-
-/* Behind the weapon, in front of the camera. Pixelated for the same reason
-   everything else is: a DOOM sprite scaled smooth stops being a DOOM
-   sprite. */
-#blood {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 2;
-  pointer-events: none;
-  image-rendering: pixelated;
-}
-
-/* The weapon sprite. Pixelated on purpose: a DOOM sprite scaled with
-   smoothing turns into a blurry photograph of a sprite, and the hard edge is
-   the whole point. */
-#gun2d {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 3;
-  pointer-events: none;
-  image-rendering: pixelated;
-}
-
-/* --------------------------------------------------------------- HUD shell */
-
-#hud {
-  position: fixed;
-  inset: 0;
-  z-index: 4;
-  pointer-events: none;
-  /* No padding here on purpose. Every child sets its own position including
-     the safe-area inset, and padding on a positioned ancestor can move where
-     percentage offsets resolve — which would drift the crosshair away from the
-     viewport centre that the hit test is evaluated at. */
-}
-
-#hud[hidden] { display: none; }
-
-/* --------------------------------------------------------------- crosshair */
-
-#crosshair {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 60px;
-  height: 60px;
-  margin: -30px 0 0 -30px;
-  /* Driven from JS as the sights come up: the reticle closes as the view
-     magnifies. The variable exists so the recoil kick can multiply it
-     instead of replacing it — written as a literal, the kick would snap an
-     aimed crosshair back to hip size for a tenth of a second on every
-     shot. */
-  --ch-scale: 1;
-  transform: scale(var(--ch-scale));
-  transition: transform .09s ease-out;
-}
-
-#crosshair.kick {
-  transform: scale(calc(var(--ch-scale) * 1.35));
-  transition: none;
-}
-
-#crosshair svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* Two strokes, not a glow. A thin bright line over live video needs a hard
-   dark edge to survive a bright background; a soft drop-shadow spreads the
-   same ink over several pixels and washes out against a white wall. The
-   paint-order trick draws the dark stroke first, then the fill on top, so
-   every tick carries its own outline at no extra element. */
-#crosshair .rim {
-  stroke: #000;
-  stroke-width: 9;
-  stroke-linecap: round;
-  opacity: .62;
-}
-
-#crosshair .tick {
-  stroke: #fff;
-  stroke-width: 4.2;
-  stroke-linecap: round;
-}
-
-#crosshair .dot {
-  fill: #fff;
-  stroke: #000;
-  stroke-width: 3;
-  stroke-opacity: .62;
-  paint-order: stroke;
-}
-
-/* White until there is something to shoot, then the one accent colour in the
-   system. Reading "can I hit this" has to be instant and unambiguous, so it
-   is a colour change the eye cannot miss rather than a subtle one. */
-#crosshair.on-target .tick { stroke: var(--volt); }
-#crosshair.on-target .dot { fill: var(--volt); }
-#crosshair.on-target { transform: scale(1.12); }
-
-#hitmarker {
-  opacity: 0;
-  stroke: #fff;
-  stroke-width: 7;
-  stroke-linecap: round;
-  filter: drop-shadow(0 0 3px rgba(0, 0, 0, .9));
-}
-
-#hitmarker.show { animation: hitmark .22s ease-out; }
-#hitmarker.head { stroke: var(--warn); }
-#hitmarker.kill { stroke: var(--danger); }
-
-@keyframes hitmark {
-  0%   { opacity: 1; transform: scale(.65); }
-  100% { opacity: 0; transform: scale(1.3); }
-}
-
-/* --------------------------------------------------------------- vitals */
-
-#top {
-  position: absolute;
-  top: calc(var(--pad) + env(safe-area-inset-top));
-  left: calc(var(--pad) + env(safe-area-inset-left));
-  right: calc(var(--pad) + env(safe-area-inset-right));
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-/* Health is the one number worth a glance mid-fight, so it gets the largest
-   type on screen and its own chip. The bar underneath is the peripheral
-   read: you catch the colour and the length without focusing on it. */
-/* An STBAR cell: plate, a recessed well with the number in it, the label
-   stamped underneath. Opaque on purpose — see the note at the top about why
-   nothing over the camera feed is allowed to rely on a shadow. */
-/* Health is green and ammunition is amber, which is the same colour
-   grammar the weapon cards use and the same one DOOM Eternal ships by
-   default: the resource is identifiable before the number is read. The
-   numbers themselves stay DOOM's red sprites — that part is the identity
-   and it does not move. */
-#vitals {
-  flex: 0 0 auto;
-  padding: 7px 11px 7px;
-  --accent: var(--tox);
-  --cut: 9px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .55);
-}
-
-/* Diagnostics, shown only when the link is actually unhealthy — see
-   hud.js setStats. In a good round this element never appears. */
-#link {
-  position: absolute;
-  /* Below the top rail, not on it: centred on the rail it collides with the
-     scoreboard as soon as a player has a long name. */
-  /* Clear of the toast, which lands at 96px: the two were overlapping and
-     the warning lost. */
-  top: calc(var(--pad) + 150px + env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-  padding: 4px 10px;
-  background: rgba(8, 6, 6, .9);
-  box-shadow: inset 0 0 0 1px rgba(255, 235, 223, .18);
-  border-radius: var(--r);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .06em;
-  color: var(--body);
-  white-space: nowrap;
-}
-
-#link[hidden] { display: none; }
-#scan.bad { color: var(--danger); }
-
-#scoreboard {
-  flex: 0 1 auto;
-  list-style: none;
+button {
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  max-width: 46vw;
-}
-
-#scoreboard li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  max-width: 100%;
-  padding: 3px 8px;
-  background-color: var(--plate);
-  background-image: var(--steel);
-  background-size: var(--steel-size);
-  image-rendering: pixelated;
-  box-shadow: var(--lift-plate);
-  border-radius: var(--r);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--body);
-}
-
-#scoreboard li span {
-  /* min-width:0 is load-bearing: without it a flex child refuses to shrink
-     below its content, so a long player name pushes the kill count off the
-     chip instead of being clipped. */
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#scoreboard li.me { background-color: var(--plate-face); color: var(--bone); }
-#scoreboard b { font-weight: 800; color: var(--muted); }
-#scoreboard li.me b { color: var(--volt); }
-
-/* -------------------------------------------------------- numeros do DOOM */
-
-/* Each digit is its own 13x16 sprite, so a number is a row of images. They
-   are pixelated for the same reason the weapon is: smoothing turns a DOOM
-   digit into a smudge. */
-.digits {
-  display: flex;
-  align-items: flex-end;
-  gap: 1px;
-  line-height: 0;
-}
-
-.digits img {
-  height: 30px;
-  width: auto;
-  image-rendering: pixelated;
-}
-
-#ammo .digits img { height: 26px; }
-
-#vitals {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-/* The number sits in the recess, never directly on the plate. */
-#vitals .digits,
-#ammo .digits {
-  padding: 2px 6px 3px;
-  background: var(--well);
-  box-shadow: var(--lift-well);
-  border-radius: var(--r-well);
-}
-
-@media (orientation: landscape) {
-  .digits img { height: 24px; }
-  #ammo .digits img { height: 21px; }
-}
-
-/* --------------------------------------------------------------- killfeed */
-
-#killfeed {
-  position: absolute;
-  top: calc(104px + env(safe-area-inset-top));
-  right: calc(var(--pad) + env(safe-area-inset-right));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  max-width: 62vw;
-}
-
-#killfeed div {
-  --accent: var(--hell);
-  --cut: 7px;
-  color: var(--bone);
-  padding: 5px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  animation: feedin .18s ease-out;
-}
-
-@keyframes feedin { from { opacity: 0; transform: translateX(14px); } }
-
-/* --------------------------------------------------------------- markers */
-
-#markers { position: absolute; inset: 0; overflow: visible; }
-
-/* ?debug=1 only. Shows where the detector is losing bodies, so a phone that
-   never acquires a target can say why instead of just failing quietly. */
-#diag {
-  position: absolute;
-  left: calc(var(--pad) + env(safe-area-inset-left));
-  top: calc(96px + env(safe-area-inset-top));
-  margin: 0;
-  padding: 8px 10px;
-  background-color: var(--plate);
-  background-image: var(--steel);
-  background-size: var(--steel-size);
-  image-rendering: pixelated;
-  box-shadow: var(--lift-plate);
-  border-radius: var(--r);
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: pre;
-  color: var(--ink);
-}
-
-#diag[hidden] { display: none; }
-#diag b { color: var(--ok); }
-#diag em { font-style: normal; color: var(--danger); }
-
-/* Debug overlay: the exact shapes the hit test uses. Each limb is drawn at
-   its real radius plus the aim tolerance, so what is outlined is what scores. */
-svg.lock {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-svg.lock .limb {
-  fill: rgba(255, 59, 78, .13);
-  stroke: rgba(255, 59, 78, .75);
-  stroke-width: 1.5;
-}
-
-svg.lock .limb.legs {
-  fill: rgba(255, 59, 78, .08);
-  stroke: rgba(255, 59, 78, .5);
-}
-
-svg.lock .limb.head {
-  fill: rgba(255, 196, 74, .18);
-  stroke: rgba(255, 196, 74, .9);
-}
-
-svg.lock.picked .limb {
-  fill: rgba(255, 196, 74, .18);
-  stroke: var(--warn);
-}
-
-svg.lock.vetoed { opacity: .3; }
-
-/* --------------------------------------------------------------- controls */
-
-#right-controls {
-  position: absolute;
-  right: calc(var(--pad) + env(safe-area-inset-right));
-  bottom: calc(var(--pad) + env(safe-area-inset-bottom));
-  pointer-events: auto;
-}
-
-/* Opposite corner from the trigger, and a little higher: a resting left
-   thumb sits above the bottom edge, and it keeps clear of the home bar. */
-#btn-reload {
-  position: absolute;
-  left: calc(var(--pad) + env(safe-area-inset-left));
-  bottom: calc(var(--pad) + 16px + env(safe-area-inset-bottom));
-  width: 74px;
-  height: 74px;
-  pointer-events: auto;
-}
-
-/* Still round, and that is not DOOM — it is the thumb. These are touch
-   targets and they need the whole radius. What they take from the system is
-   the material: a raised steel chip with a lit top edge, the same level 2 as
-   the menu items, so the controls and the menu are plainly the same object.
-
-   Opaque now rather than translucent. A translucent control over a bright
-   wall loses its own edge, which is the same failure the health number had,
-   and the fix is the same one. */
-/* Round, because a thumb needs the whole radius — the chamfer belongs to
-   the panels. What they take from the system instead is the lit ring: the
-   same accent grammar as everything else, so a glance tells you which
-   control does what before you have read the glyph on it. */
-#btn-fire, #btn-reload {
-  -webkit-appearance: none;
-  appearance: none;
   border: 0;
-  background:
-    radial-gradient(90% 90% at 50% 18%,
-      color-mix(in srgb, var(--accent) 16%, transparent),
-      transparent 62%),
-    linear-gradient(180deg, #16100f, #080606);
-  box-shadow:
-    inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent),
-    inset 0 2px 0 rgba(255, 255, 255, .07),
-    0 0 20px -6px var(--accent),
-    0 6px 16px rgba(0, 0, 0, .6);
-  color: var(--bone);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  touch-action: none;
-  transition: transform .06s ease-out, box-shadow .06s linear;
-}
-
-/* Reload is the ammunition control, so it wears the ammunition colour. */
-#btn-reload { --accent: var(--amber); }
-
-#btn-fire {
-  width: 104px;
-  height: 104px;
-  --accent: var(--hell);
-}
-
-#btn-fire::after {
-  content: "";
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 32%, #ff7a52, var(--red) 58%, #a81000);
-  box-shadow: 0 0 18px -2px var(--hell), inset 0 -2px 0 rgba(0, 0, 0, .45);
-}
-
-#btn-fire.down {
-  transform: translateY(2px) scale(.96);
-  box-shadow:
-    inset 0 0 0 2px var(--hell),
-    0 0 28px -4px var(--hell),
-    0 2px 8px rgba(0, 0, 0, .6);
-}
-#btn-fire:disabled { opacity: .35; }
-
-#btn-reload svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-#btn-reload.down {
-  transform: translateY(2px) scale(.96);
-  box-shadow: inset 0 0 0 2px var(--amber), 0 0 24px -6px var(--amber);
-}
-#btn-reload.spin svg { animation: spin var(--reload-ms, 1s) linear; }
-
-@keyframes spin { to { transform: rotate(360deg); } }
-
-/* Set once, at the start of a session, and then never touched again — so it
-   is the quietest control on screen and the furthest from the firing thumb. */
-#btn-hand {
-  position: absolute;
-  left: calc(var(--pad) + env(safe-area-inset-left));
-  bottom: calc(var(--pad) + 128px + env(safe-area-inset-bottom));
-  pointer-events: auto;
-  -webkit-appearance: none;
-  appearance: none;
-  /* 44 and not a pixel less: it is the floor for a reliable touch target,
-     and this one is already the smallest control on screen. */
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 0;
-  /* The quietest control on screen: same material, no accent, no glow. It
-     used to go quiet with opacity, which over a camera feed is not quiet,
-     it is tinted — in a green room the whole control turned green. */
-  background: linear-gradient(180deg, #16100f, #080606);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 235, 223, .20),
-    0 4px 12px rgba(0, 0, 0, .55);
-  color: var(--tan);
-  display: grid;
-  place-items: center;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: pointer;
   touch-action: manipulation;
 }
 
-#btn-hand svg {
-  width: 21px;
-  height: 21px;
+canvas { image-rendering: pixelated; }
+
+svg {
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 3;
+  stroke-linecap: square;
 }
 
-/* Left-handed layout: the shooting controls move across with the gun, and
-   reload crosses with them so the trigger always has its own thumb. */
-body.lefty #right-controls {
-  right: auto;
-  left: calc(var(--pad) + env(safe-area-inset-left));
-}
-
-body.lefty #btn-reload {
-  left: auto;
-  right: calc(var(--pad) + env(safe-area-inset-right));
-}
-
-body.lefty #ammo {
-  left: auto;
-  right: calc(var(--pad) + env(safe-area-inset-right));
-  align-items: flex-end;
-}
-
-body.lefty #btn-hand {
-  left: auto;
-  right: calc(var(--pad) + env(safe-area-inset-right));
-}
-
-/* --------------------------------------------------------------- ammo */
-
-/* Ammo lives on the reload side, not the trigger side.
-   Put inboard of the fire button it landed squarely on the pistol's grip:
-   the 3D weapon occupies roughly the right-hand 40% of the lower screen, so
-   that corner was never free. Here it joins the other two magazine controls
-   in one left-hand column, under the thumb that acts on what it says. */
-#ammo {
-  position: absolute;
-  left: calc(var(--pad) + env(safe-area-inset-left));
-  bottom: calc(var(--pad) + 186px + env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  line-height: 1;
-}
-
-#ammo .count {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 11px 7px;
-  --accent: var(--amber);
-  --cut: 9px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .55);
-}
-
-/* Out of ammunition is the one state that has to interrupt you. */
-#ammo.empty .count { --accent: var(--hell); }
-#ammo.empty .count::before { box-shadow: 0 0 18px -2px var(--hell); }
-
-#ammo.empty b { color: var(--danger); }
-
-#reload-hint {
-  display: inline-block;
-  font-style: normal;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .16em;
-  color: #0a0a0a;
-  background: var(--volt);
-  padding: 4px 8px;
-  border-radius: 4px;
-  margin-top: 6px;
-  opacity: 0;
-}
-
-/* Empty magazine is the one state the player must act on immediately, so it
-   is the only place the accent appears as a filled block rather than as ink.
-   It blinks; nothing else in the HUD does. */
-#ammo.empty #reload-hint { opacity: 1; animation: blink 1s steps(2, end) infinite; }
-#ammo.reloading #reload-hint {
-  opacity: 1;
-  color: var(--bone);
-  background-color: var(--plate);
-  background-image: var(--steel);
-  background-size: var(--steel-size);
-  image-rendering: pixelated;
-  box-shadow: var(--lift-plate);
-  animation: none;
-}
-
-@keyframes blink { 50% { opacity: .3; } }
-
-/* --------------------------------------------------------------- feedback */
-
-/* Starts at 62% of the radius, not 42%: at 42% the red reaches inside the
-   central ten degrees of vision, which is both where the target is and where
-   photosensitive response peaks. Desaturated from #ff2030 and capped at .55
-   alpha for the same reason — see the rate limit in hud.js tookDamage. */
-#damage-flash {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  background: radial-gradient(ellipse at center, transparent 62%, rgba(198, 34, 48, .55) 100%);
-}
-
-/* No keyframe animation any more. DOOM does not flash on being hit — it
-   keeps a `damagecount`, raises it by the damage taken and drops it one per
-   tic, picking one of eight red palettes from whatever the count is now. So
-   the red is a LEVEL that swells and drains, driven from the frame loop,
-   not an event that fires. It is the more faithful behaviour and it happens
-   to remove the strobe entirely: taking fire fast makes the red deeper, not
-   faster. */
-
-/* Which way the shot came from. In an AR shooter the shooter is behind you
-   half the time, so without this you just die without knowing where to turn. */
-/* The arc rides the edge of the viewport, not a 168px radius around the
-   crosshair. At 168px it sat inside the window the player is trying to see
-   the other person through — it covered the thing it was telling them to
-   look at. On the rim it costs no usable screen and matches the convention
-   every shooter already uses. */
-#hurt-dir {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-}
-
-/* A conic wedge, masked so only the outer rim of it shows.
-   Rotating a viewport-sized rectangle would have been the obvious move and
-   it does not work: at any angle off the axes the rotated band leaves the
-   corners bare and swings part of itself off screen. A conic gradient is
-   defined in polar coordinates around the centre, so it is correct at every
-   bearing by construction, and the radial mask is what keeps it on the rim
-   instead of over the player's view of the target. --a comes from hud.js. */
-#hurt-dir i {
-  position: absolute;
-  inset: 0;
-  background: conic-gradient(from calc(var(--a, 0deg) - 48deg) at 50% 50%,
-    rgba(255, 0, 0, .9) 0deg,
-    rgba(255, 0, 0, .55) 48deg,
-    rgba(255, 0, 0, 0) 96deg);
-  -webkit-mask: radial-gradient(closest-side at 50% 50%, transparent 58%, #000 100%);
-          mask: radial-gradient(closest-side at 50% 50%, transparent 58%, #000 100%);
-}
-
-#hurt-dir.show { animation: hurtdir 1.05s ease-out; }
-
-@keyframes hurtdir {
-  0%   { opacity: 1; }
-  55%  { opacity: .85; }
-  100% { opacity: 0; }
-}
-
-/* Dead is the one moment the camera feed stops mattering, so the veil is
-   allowed to be nearly opaque — the previous 45% maroon wash over a
-   greyscale filter left the room showing through as mud and read as a
-   rendering fault rather than as a state. */
-#dead-overlay {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  background: rgba(10, 10, 10, .82);
-  pointer-events: auto;
-}
-
-#dead-overlay[hidden] { display: none; }
-
-#dead-by {
-  margin: 0 0 24px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-#btn-respawn {
-  pointer-events: auto;
-  -webkit-appearance: none;
-  appearance: none;
-  min-width: 228px;
-  padding: 20px 28px;
-  font: inherit;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: .18em;
-  color: var(--bone);
-  background-color: var(--plate-lit);
-  background-image: var(--steel);
-  background-size: var(--steel-size);
-  image-rendering: pixelated;
-  box-shadow: var(--lift-chip);
-  border: none;
-  border-radius: var(--r);
-  touch-action: manipulation;
-  transition: opacity .18s linear, transform .08s ease-out;
-}
-
-/* Nothing to aim at and nothing to shoot with, so the combat chrome goes
-   away instead of sitting greyed out under the veil. */
-body.dead #crosshair,
-body.dead #ammo,
-body.dead #right-controls,
-body.dead #btn-reload,
-body.dead #btn-hand,
-body.dead #killfeed { display: none; }
-
-#btn-respawn:disabled { opacity: .28; }
-#btn-respawn:active:not(:disabled) { transform: scale(.96); }
-
-/* Present to the accessibility tree, absent to the eye. Not display:none
-   and not visibility:hidden: both remove the element from the tree too, and
-   the radios behind the weapon cards have to stay focusable. */
-.visually-hidden {
+/* Read out and not seen. */
+.unseen {
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
-  padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-  border: 0;
 }
 
-/* ----------------------------------------------------------- start menu */
+/* ---------------------------------------------------------------- the room */
 
-/* DOOM's menus are drawn, not typeset: every letter is a picture from the
-   WAD, so the rules here are mostly about not interfering — no smoothing, no
-   fractional scaling, no font stack. The only type that comes from the
-   system is the explanatory copy, which has to be lowercase and accented to
-   be readable in Portuguese, and DOOM's font has neither lowercase nor
-   accents. Shouting the instructions at someone is worse than breaking
-   character for two lines. */
-
-#start {
-  /* The play surface sets touch-action: none so a stray pinch cannot drag
-     the aim. The menu is the opposite case: it is text, and somebody may
-     need to pinch it larger to read 7-pixel letters. */
-  touch-action: auto;
-
-  /* The width a step is allowed to be. Declared here and read back by the
-     lettering code, which has to know how much room a line has before it
-     draws it — including on a step that is still hidden and therefore
-     measures zero. One place to change it. */
-  --step-max: 560px;
-
+#feed, #room, #gl, #blood, #gun2d, #hud {
   position: fixed;
-  inset: 0;
-  z-index: 10;
-  display: grid;
-  /* minmax(0, 1fr) and not the implicit auto track. An auto track is sized
-     by its content's minimum, and a content minimum larger than the
-     container makes the track grow PAST it — so the step measured 414px
-     inside a 412px screen, every card inherited the extra, and the right
-     column's numbers were clipped off the edge. It only showed up at six
-     cards, because four had a small enough minimum to fit by luck. */
-  grid-template-columns: minmax(0, 1fr);
-  place-items: center;
-  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  /* Two light sources, and that is the whole composition: a cold wash down
-     from the top like a ceiling lamp, and the fire throwing orange up from
-     the floor. Everything in between is lit by one or the other, which is
-     what the screen was missing — it was evenly dark everywhere, so nothing
-     had a direction and nothing had a shape. */
-  background:
-    radial-gradient(118% 54% at 50% 0%, rgba(135, 87, 51, .22), transparent 70%),
-    radial-gradient(150% 46% at 50% 100%, rgba(255, 79, 0, .30), transparent 68%),
-    radial-gradient(90% 26% at 50% 100%, rgba(255, 143, 59, .22), transparent 70%),
-    var(--ground);
-  color: var(--body);
+  left: var(--view-x);
+  top: var(--view-y);
+  width: var(--view-w);
+  height: var(--view-h);
 }
 
-#start[hidden] { display: none; }
-
-/* The fire sits between the stone and the panels: the wall is behind it, the
-   steel is in front of it. Held at the floor and faded out before the top so
-   the flames end in smoke rather than in a straight edge. */
-#menu-fire {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  height: 46vh;
+/* The room, whose middle is the crosshair: see `stage` in view.js. */
+#feed, #room, #gl, #blood {
+  top: var(--stage-y);
+  height: var(--stage-h);
   pointer-events: none;
-  image-rendering: pixelated;
-  /* It is the room, not the subject.
-     `mix-blend-mode: screen` was tried here and it was wrong: screening a
-     bright texture over a dark page flattens it into a haze, so the flames
-     stopped having edges and the bottom of the screen turned into yellow
-     fog. Plain alpha keeps the shapes.
-     The hottest rows are parked below the viewport, because those rows are
-     the white base and the base is the part that reads as a slab. What is
-     left on screen is the part that looks like fire. */
-  bottom: -11vh;
-  opacity: .62;
-  mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, .86) 26%, rgba(0, 0, 0, .4) 64%, transparent 97%);
 }
 
-/* Landscape has no room for half a screen of flames and no reason to spend
-   the fill rate: the menu is a short column there, not a poster. */
-@media (orientation: landscape) and (max-height: 520px) {
-  #menu-fire { height: 30vh; opacity: .8; }
+#feed { z-index: 0; object-fit: cover; background: var(--night); }
+/* A photograph for the menus to stand in. In a match the camera is all there
+   is down here. */
+#room { z-index: 0; }
+body[data-screen="match"] #room, body[data-screen="pause"] #room { display: none; }
+#gl { z-index: 1; pointer-events: auto; touch-action: none; }
+#blood { z-index: 2; }
+#gun2d { z-index: 3; pointer-events: none; }
+#hud { z-index: 4; pointer-events: none; touch-action: none; }
+
+/* ------------------------------------------------------------- the parts */
+
+.plate {
+  padding: 8px 14px;
+  background: var(--blue);
+  color: var(--paper);
+  clip-path: var(--cut);
 }
 
-/* RROCK16, a warm brown stone, and not GRNROCK which is cold green-grey.
-   The swap is the whole reason the menu stopped being one temperature: the
-   panels on top are steel, steel is cold, and a cold panel on a cold ground
-   has nothing to push against.
-
-   It also stopped being invisible. At opacity .14 over #0b0a09 this was not
-   a backdrop, it was nothing — the grain did not survive, so the screen read
-   as flat black with red text floating on it. At .32 the stone is a stone
-   and the red still wins, because the red now sits on plate rather than
-   directly on the tile. */
-#menu-bg {
-  position: absolute;
-  inset: 0;
-  background-image: url(assets/doom/ui/rock.png);
-  background-repeat: repeat;
-  /* 128 and not 160: the tile is 64, so this is exactly 2x and every
-     source pixel lands on a whole 2x2 block. At 2.5x the pixels came out
-     uneven and `pixelated` could not save it — the stone read as blurred
-     rather than as pixel art. */
-  background-size: 128px 128px;
-  image-rendering: pixelated;
-  opacity: .32;
-  /* The vignette is doing real work, not decoration: a flat tiled edge to
-     edge competes with the menu for attention everywhere at once. */
-  mask-image: radial-gradient(ellipse at center, #000 12%, transparent 90%);
-}
-
-.step {
-  position: relative;
-  width: min(100%, var(--step-max));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
-.step[hidden] { display: none; }
-
-/* The three working steps sit on a plate; the title does not.
-
-   The title screen is a name and one way in, and he asked for exactly that
-   and nothing else. Putting a panel behind two items would be furniture
-   around furniture. The moment a step carries a field, a choice or a table,
-   it needs an edge that says where the content stops, and that edge is the
-   plate. */
-#step-name,
-#step-mode,
-#step-gun {
-  padding: var(--s5) var(--s4);
-  --cut: 20px;
-  /* It floats. The old plate sat flat on the wall with a 2px line under it;
-     a real cast shadow is what says the panel is a thing in front of the
-     room rather than a patch painted on it. This is the one place a blurred
-     shadow is allowed, and it is allowed because it is a cast shadow and not
-     a bevel. */
-  box-shadow:
-    0 18px 44px rgba(0, 0, 0, .66),
-    0 2px 0 rgba(0, 0, 0, .5);
-}
-
-/* The heading rule, lit: it starts at the accent and burns out to nothing
-   across the panel, which is the same light falling from the same corner. */
-.step h2[data-doom] {
-  position: relative;
-  width: 100%;
-  padding-bottom: var(--s3);
-  margin: 0 0 var(--s5);
-}
-
-.step h2[data-doom]::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg,
-    var(--accent) 0%,
-    color-mix(in srgb, var(--accent) 30%, transparent) 34%,
-    rgba(255, 255, 255, .06) 100%);
-}
-
-/* Hazard tape. Three pixels of it, across the top of a panel, and the screen
-   stops looking like a document. It is the oldest trick industrial design
-   has and it still works. */
-.hazard {
-  width: 100%;
-  height: 6px;
-  margin-bottom: var(--s3);
-  background: repeating-linear-gradient(118deg,
-    var(--accent) 0 6px,
-    transparent 6px 13px);
-  opacity: .5;
-}
-
-/* A micro label. Tiny, monospaced, letter-spaced to breathing point, in the
-   accent — the scale contrast against the huge WAD lettering is most of what
-   makes a screen look designed rather than assembled. */
-.tag {
-  display: block;
-  margin-bottom: var(--s2);
-  font: 800 9px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  letter-spacing: .26em;
-  text-transform: uppercase;
-  color: var(--accent);
-  opacity: .82;
-}
-
-/* --------------------------------------------------------------- letters */
-
-/* A run of glyphs. Each <i> is one picture; the run is laid out as a line of
-   them with no gaps, because the spacing is already inside the sprites. */
-.dt {
-  display: inline-flex;
-  align-items: flex-end;
-  /* A glyph is 7px tall at scale 1 and the whole run has to sit on one
-     baseline even when it mixes letters and digits of different heights. */
-  line-height: 0;
-}
-
-.dt i {
-  display: block;
-  flex: none;
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-}
-
-/* Four shadows and not one.
- *
- * A single soft red glow is what the last pass had and it read as a blur
- * behind the letters. Bloom is layered or it is nothing: a tight hot core
- * that makes the edge look like it is emitting, a mid haze that gives it
- * air, a wide dim wash that lights the wall around it, and a hard black
- * offset underneath so the whole thing still sits ON something. */
-#brand {
-  margin: 0 0 var(--s2);
-  filter:
-    drop-shadow(0 0 1px rgba(255, 190, 120, .95))
-    drop-shadow(0 0 9px rgba(255, 59, 20, .75))
-    drop-shadow(0 0 34px rgba(255, 30, 0, .45))
-    drop-shadow(0 5px 0 rgba(0, 0, 0, .55));
-}
-
-/* Lit from the same corner as everything else, so the heading looks like it
-   is in the room rather than printed on the glass. */
-h2[data-doom] {
-  margin: 0 0 var(--s5);
-  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent) 45%, transparent));
-}
-
-/* ------------------------------------------------------------ menu items */
-
-/* The heading already spends a step below itself. Where the list follows it
-   with nothing in between the two margins add up and the gap doubles to 48,
-   which is why the mode screen had a hole in it that no other screen had. */
-.step h2[data-doom] + .menu { margin-top: 0; }
-
-.menu {
-  list-style: none;
-  margin: var(--s5) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s3);
-}
-
-.menu button {
-  -webkit-appearance: none;
-  appearance: none;
-  touch-action: manipulation;   /* no 300ms wait for a possible second tap */
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  /* Symmetric. It used to reserve 54px on the left for the menu cursor,
-     and with that cursor gone the padding would push every label off the
-     centre it is meant to share with the title above it. */
-  justify-content: center;
-  padding: 13px 26px;
-  min-height: 50px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  --cut: 11px;
-  transition: filter .14s ease-out, transform .08s ease-out;
-}
-
-/* A button is not a framed box.
- *
- * The frame was the whole problem with the last version: an even hairline
- * all the way round has no direction, no mass and no weight — it reads as
- * a wireframe of a control rather than as a control. Worse, it was the
- * same treatment the panels wear, so a button and the thing containing it
- * were made of the same nothing.
- *
- * So the outline comes off and the accent becomes a solid bar down the
- * leading edge, washing into the body and dying out two-thirds across.
- * That gives the thing a side it is lit from, a direction to read in, and
- * an actual surface. The chamfer alone carries the silhouette. */
-.menu button::before { background: none; }
-
-.menu button::after {
-  background:
-    linear-gradient(90deg,
-      var(--accent) 0 4px,
-      color-mix(in srgb, var(--accent) 30%, transparent) 4px,
-      color-mix(in srgb, var(--accent) 7%, transparent) 40%,
-      transparent 66%),
-    linear-gradient(176deg, #1b1512 0%, #0a0706 62%, #060404 100%);
-}
-
-/* The glow has to be a filter and not a box-shadow: the shape lives on a
-   pseudo-element's clip-path, and a box-shadow would draw the rectangle the
-   element technically is. drop-shadow follows what was actually painted. */
-.menu button {
-  filter: drop-shadow(0 3px 7px rgba(0, 0, 0, .55));
-}
-
-.menu button:hover {
-  filter: brightness(1.18) drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 40%, transparent));
-}
-
-/* Full strength at rest. The dimming was there to make the marked row stand
-   out from the rest of the stack; with no cursor there is no rest, and a menu
-   that opens faded just reads as disabled.
-
-   A phone has no hover, so the feedback that earns its place is the one on
-   touch: :active is what tells a thumb the tap landed. */
-.menu button .dt { transition: opacity .08s; }
-
-/* Pressed, the wash floods the whole face instead of dying out a third of
-   the way across. The button lights up under the thumb rather than just
-   dimming, which is the one bit of feedback a phone can give. */
-.menu button:active { transform: translateY(2px) scale(.99); }
-.menu button:active::after {
-  background:
-    linear-gradient(90deg,
-      var(--accent) 0 4px,
-      color-mix(in srgb, var(--accent) 42%, transparent) 4px,
-      color-mix(in srgb, var(--accent) 22%, transparent) 100%),
-    linear-gradient(176deg, #1b1512, #0a0706);
-}
-
-.menu button:focus-visible {
-  outline: 2px solid var(--volt);
-  outline-offset: 2px;
-  border-radius: var(--r);
-}
-
-/* Two options stacked, both the width of the panel. Sized by their own
-   text they came out ragged — DUELO short, INVASAO long — which reads as an
-   accident rather than as a pair you are choosing between. */
-.menu.modes,
-.menu.modes > li { width: 100%; }
-.menu.modes button { width: 100%; min-height: 64px; }
-
-/* Colour-coded, because they are different things and the colour can say so
-   before the word does: cold for the one against another person, hot for the
-   one where hell comes to you. */
-.menu.modes button[data-mode="pvp"] { --accent: var(--plasma); }
-.menu.modes button[data-mode="pve"] { --accent: var(--hell); }
-.menu.modes li p { color: var(--tan); }
-
-/* Going back is not the same act as going on, and until now they were the
-   same button. The retreat sits flush with the panel (level 1) instead of
-   standing off it (level 2), so the stack has an obvious first choice
-   without needing a colour to say so. */
-/* The retreat gets the same bar in bone instead of a colour, and a flatter
-   face. Same object, lower voice. The bar is what gives it a shape at all —
-   the lettering inside is a sprite and floats — so it is load-bearing and
-   owes 3:1 against the face. Bone at full strength clears it easily. */
-.menu button.ghost {
-  --accent: rgba(255, 235, 223, .55);
-  padding: 10px 22px;
-  min-height: 46px;
-}
-
-.menu button.ghost::after {
-  background:
-    linear-gradient(90deg,
-      var(--accent) 0 3px,
-      rgba(255, 235, 223, .04) 3px 22%,
-      transparent 44%),
-    linear-gradient(176deg, #110e0d, #060404);
-}
-
-.menu button.ghost .dt { opacity: .72; }
-.menu button.ghost:hover { filter: brightness(1.14); }
-
-/* Go is green. It is the one colour on the screen that is not on fire, which
-   is exactly why it reads as the way out of here. */
-.menu button#btn-start,
-.menu button[data-go="name"]:not(.ghost),
-.menu button[data-go="mode"]:not(.ghost) { --accent: var(--tox); }
-
-/* The one button that starts the match: a wider bar, a brighter face and a
-   glow it keeps at rest. It is the end of the whole flow and it should look
-   like the end of the whole flow. */
-#btn-start { min-height: 56px; }
-
-#btn-start::after {
-  background:
-    linear-gradient(90deg,
-      var(--accent) 0 6px,
-      color-mix(in srgb, var(--accent) 34%, transparent) 6px,
-      color-mix(in srgb, var(--accent) 9%, transparent) 42%,
-      transparent 68%),
-    linear-gradient(176deg, #191f15 0%, #0a0c07 64%, #060704 100%);
-}
-
-#btn-start {
-  filter:
-    drop-shadow(0 3px 9px rgba(0, 0, 0, .6))
-    drop-shadow(0 0 6px color-mix(in srgb, var(--tox) 30%, transparent));
-}
-
-.menu button:disabled { cursor: default; box-shadow: var(--lift-plate); }
-.menu button:disabled .dt { opacity: .3; }
-
-/* --------------------------------------------------------------- the name */
-
-/* The field is a slab like everything else, and cold rather than hot: in
-   this system warm means the world and cold means information, and a name
-   you are typing is information. */
-#name-field {
+/* Light, for something that stands on a light wall: it brings its own line. */
+.key {
   position: relative;
   isolation: isolate;
-  width: min(100%, 340px);
-  min-height: 66px;
   display: grid;
   place-items: center;
-  padding: 10px 14px;
-  border: 0;
-  --accent: var(--plasma);
-  --cut: 12px;
-  --edge: linear-gradient(152deg,
-    color-mix(in srgb, var(--accent) 80%, transparent) 0%,
-    rgba(255, 255, 255, .10) 30%,
-    transparent 58%,
-    color-mix(in srgb, var(--accent) 40%, transparent) 100%);
-  transition: filter .12s;
+  width: 50px;
+  height: 50px;
+  background: var(--blue);
+  color: var(--blue);
+  clip-path: var(--cut);
 }
 
-#name-field::before,
-#name-field::after {
+.key::before {
   content: '';
   position: absolute;
+  inset: 3px;
   z-index: -1;
-  pointer-events: none;
-  clip-path: polygon(
-    var(--cut) 0, 100% 0,
-    100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
-    0 100%, 0 var(--cut));
+  background: var(--face, var(--paper));
+  clip-path: var(--cut);
 }
 
-/* A field is a recess with a line under it, not a box with an outline.
- *
- * The outlined box was the same mistake the buttons had: an even hairline
- * all the way round, which here also fought the gold focus ring for the
- * same job. A well with a bar beneath it reads as somewhere to put
- * something, and leaves the whole edge free for focus to use. */
-#name-field::before {
-  inset: 0;
-  background: linear-gradient(180deg,
-    transparent 0 calc(100% - 3px),
-    var(--accent) calc(100% - 3px));
-}
+.key svg { width: 26px; height: 26px; }
+.key:active, .key:focus-visible { --face: var(--deep); color: var(--paper); outline: 0; }
 
-#name-field::after {
-  inset: 0 0 3px 0;
-  background: linear-gradient(180deg, #070807, #0b0d0e);
-  box-shadow:
-    inset 0 3px 7px rgba(0, 0, 0, .85),
-    inset 0 1px 0 rgba(0, 0, 0, .95);
-}
-
-/* The real field, invisible but present: it keeps the mobile keyboard, the
-   caret, paste, autocomplete and the accessible name. Only its paint is
-   replaced, by the glyph run drawn over it. Not display:none and not
-   visibility:hidden — either would stop it being focusable, which is the
-   one thing it is here to do. */
-#name-input {
-  position: absolute;
-  inset: 0;
+.go, .second {
+  display: block;
   width: 100%;
-  border: 0;
-  padding: 0 14px;
-  background: transparent;
-  color: transparent;
-  caret-color: transparent;
-  font: 16px/1 system-ui, sans-serif;  /* 16px or iOS zooms the page on focus */
+  height: 62px;
+  padding: 0 22px 3px;
+  background: var(--hot);
+  color: var(--deep);
+  clip-path: var(--cut);
+  font-weight: 900;
+  font-size: 34px;
+  line-height: 1;
   text-align: center;
-}
-
-/* The input's own ring is dropped because the input itself is invisible —
-   a ring around nothing is worse than no ring. The replacement goes on the
-   field that is actually drawn, as a real outline rather than a border
-   tint, so it survives forced-colors mode where the tint would not. */
-#name-input:focus { outline: none; }
-
-/* Focus turns the edge gold and lights it. A separate rectangular outline
-   around a chamfered field drew a second, differently-shaped ring over the
-   first and read as a mistake; recolouring the real edge and adding a glow
-   is both one shape and a louder signal than the outline was. */
-/* Focus lights the bar and thickens it. One shape, one signal. */
-#name-field:focus-within {
-  --accent: var(--gold);
-  /* Low and tight: the glow belongs to the bar, not to the whole field. */
-  filter: drop-shadow(0 3px 5px color-mix(in srgb, var(--gold) 45%, transparent));
-}
-
-#name-field:focus-within::before {
-  background: linear-gradient(180deg,
-    transparent 0 calc(100% - 4px),
-    var(--accent) calc(100% - 4px));
-}
-
-#name-render {
-  display: inline-flex;
-  align-items: flex-end;
-  pointer-events: none;
-  min-height: 21px;
-}
-
-/* DOOM's save-game caret: a solid underscore that blinks. */
-#name-render .caret {
-  display: block;
-  width: 24px;
-  height: 4px;
-  margin-left: 3px;
-  background: #ff2b2b;
-  opacity: 0;
-}
-
-#name-render.typing .caret { animation: caret 1s steps(1) infinite; }
-
-@keyframes caret {
-  0%, 49.9% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #name-render.typing .caret { animation: none; opacity: 1; }
-}
-
-/* ------------------------------------------------------------- gun cards */
-
-/* The window the carousel runs behind. Overflow hidden here and nowhere
-   else: the cards either side have to be clipped by this box rather than by
-   the viewport, or they would widen the page. */
-#gun-carousel {
-  width: 100%;
-  overflow: hidden;
-  /* The drag is horizontal, so the browser keeps vertical panning and we
-     take the rest. pan-y alone would let a sloppy swipe scroll the step. */
-  touch-action: pan-y;
-  cursor: grab;
-  /* A drag across lettering would otherwise start a text selection, which
-     on a phone brings up the selection handles mid-swipe. */
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-#gun-carousel.dragging { cursor: grabbing; }
-
-#gun-cards {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-  /* The selected card's ring is an outer shadow, and the carousel clips to
-     the card height — so without this the gold showed on the sides and was
-     sliced off top and bottom. */
-  padding: 3px 0 5px;
-  /* Driven from JS. Eased on release and unset while a finger is down, so
-     the card tracks the thumb instead of lagging behind it. */
-  transform: translateX(0);
-  transition: transform .24s cubic-bezier(.2, .7, .3, 1);
-  will-change: transform;
-}
-
-#gun-carousel.dragging #gun-cards { transition: none; }
-
-.gun-card {
-  /* A fixed share of the window, so the neighbours peek in at both edges
-     and the gesture is discoverable without a hint telling you to swipe. */
-  flex: 0 0 62%;
-  /* Off-centre cards step back rather than disappear: you can see what you
-     are swiping toward, and the one in the middle is unmistakably the one
-     you are taking. */
-  transform: scale(.86);
-  opacity: .38;
-  transition:
-    transform .24s cubic-bezier(.2, .7, .3, 1),
-    opacity .24s,
-    box-shadow .12s,
-    background-color .12s;
-  touch-action: manipulation;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 9px 13px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  --cut: 15px;
-  /* One transition and not two. There were two declarations here, the second
-     silently replacing the first, so the scale and the fade that the rules
-     above carefully specify never ran at all — the cards snapped. */
-}
-
-/* Every weapon carries the colour of what it eats.
- *
- * Not decoration and not a mood: it is DOOM's own ammunition taxonomy, which
- * is also the thing the stats on the card are about. Six cards in four
- * colours means the one you are holding is identifiable before you have read
- * a word of it, and it is why the step finally has more than one hue in it.
- * Doom Eternal colour-codes every resource for the same reason. */
-.gun-card[data-gun="pistol"],
-.gun-card[data-gun="chaingun"] { --accent: var(--amber); }    /* balas */
-.gun-card[data-gun="shotgun"],
-.gun-card[data-gun="ssg"] { --accent: var(--hell); }          /* cartuchos */
-.gun-card[data-gun="plasma"] { --accent: var(--plasma); }     /* celulas */
-.gun-card[data-gun="chainsaw"] { --accent: var(--tox); }      /* combustivel */
-
-.gun-card.on {
-  transform: scale(1);
-  opacity: 1;
-  /* The chosen one is the only thing on the step that glows outward. */
-  box-shadow: 0 0 26px -4px color-mix(in srgb, var(--accent) 50%, transparent);
-}
-
-.gun-card.on::before {
-  background: linear-gradient(152deg,
-    var(--accent) 0%,
-    color-mix(in srgb, var(--accent) 72%, #fff) 20%,
-    color-mix(in srgb, var(--accent) 55%, transparent) 54%,
-    color-mix(in srgb, var(--accent) 80%, transparent) 100%);
-}
-
-/* Focus follows the radio, which is visually hidden, so the ring has to be
-   drawn on the card it controls or a keyboard user cannot see where they
-   are in the group. */
-input[name="gun"]:focus-visible + .gun-card {
-  outline: 2px solid var(--volt);
-  outline-offset: 2px;
-}
-
-/* The weapon's own ready frame, the same picture the game draws when you
-   are holding it.
-
-   Fitted whole rather than cropped. Cropping to a fixed box looked tidier
-   and was wrong: these four sprites are 82x92, 67x62, 106x51 and 74x50, so
-   one crop box either cut the pistol's slide off or left the chaingun
-   swimming. Contained, each one is recognisable, which is the only job the
-   picture has here. */
-/* A lit display case, not a hole.
- *
- * It was a flat black recess and the weapon sat in it like a photo in a
- * drawer. Now the weapon's own colour pools behind it, brightest right
- * under the barrel and gone by the corners, so the thing looks like it is
- * sitting in light. Costs one radial gradient and does more for the card
- * than anything else here. */
-.gun-art {
-  position: relative;
-  width: 100%;
-  height: 82px;
-  overflow: hidden;
-  padding: 5px;
-  border-radius: var(--r-well);
-  background:
-    radial-gradient(76% 86% at 50% 72%,
-      color-mix(in srgb, var(--accent) 26%, transparent) 0%,
-      color-mix(in srgb, var(--accent) 7%, transparent) 46%,
-      transparent 78%),
-    linear-gradient(180deg, #050404, #0d0a09);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .07),
-    inset 0 -1px 0 rgba(0, 0, 0, .8);
-}
-
-/* The weapon throws its own colour back at you. */
-.gun-art img {
-  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--accent) 42%, transparent));
-}
-
-/* The box is the full area and object-fit letterboxes the picture inside
-   it. max-height: 100% on an auto-sized image was the obvious way and it
-   does not hold: as a grid item the percentage resolved against nothing,
-   the 82x92 pistol drew at natural size, and its arm covered the weapon
-   name on the card below. This cannot overflow by construction. */
-.gun-art img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-}
-
-/* The name on its own strip, edge to edge, so the card has a header rather
-   than a caption floating between two blocks. The strip is tinted with the
-   weapon's colour instead of being another black band. */
-.gun-name {
-  width: 100%;
-  margin: 0;
-  padding: 5px 0 6px;
-  display: flex;
-  justify-content: center;
-  background: linear-gradient(90deg,
-    transparent,
-    color-mix(in srgb, var(--accent) 17%, transparent),
-    transparent);
-  border-top: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
-  border-bottom: 1px solid rgba(0, 0, 0, .6);
-}
-
-/* What it eats, under the name, in the colour that means it. This is the
-   caption that explains the whole colour system without a legend. */
-.gun-ammo {
-  margin-top: -2px;
-  font: 800 8px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  letter-spacing: .24em;
   text-transform: uppercase;
-  color: var(--accent);
-  opacity: .78;
-}
-
-.gun-stats {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 4px;
-}
-
-.stat {
-  display: grid;
-  /* The label and the number take exactly what their glyphs need and the
-     bar takes the rest. Fixed columns were guesses, and ALCANCE is wider
-     than the 52px one I guessed. */
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px;
-}
-
-/* The thermometer's caps live at left/right: -6px, which is OUTSIDE its own
-   grid cell. They were landing on top of the label and the number, and that
-   collision — not the colour — is what made these rows unreadable. Seven
-   pixels of margin each side is where the caps go. */
-.stat .therm { margin: 0 7px; }
-
-/* The label is system type, not the WAD font, and that is the status bar's
-   own answer: AMMO and HEALTH on STBAR are stamped into the plate, they are
-   not set in the menu font. The menu font has no lowercase, no accents and
-   is seven pixels tall at scale 1, which is not a thing to read four of in a
-   row. The numbers stay in the WAD font, because numbers are what that font
-   is for here. */
-.stat-name {
-  justify-self: start;
-  font: 800 9px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  letter-spacing: .12em;
-  color: var(--bone);
-  opacity: .62;
   white-space: nowrap;
 }
 
-/* Red digits in a dark recess, which is the one combination the status bar
-   uses for every value it shows — now hairlined in the weapon's colour so
-   the row reads as one object instead of a bar and a separate box. */
-.stat-val {
-  justify-self: end;
-  padding: 2px 5px 3px;
-  background: rgba(0, 0, 0, .55);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
-  line-height: 0;
+.second { height: 50px; padding: 0 12px 2px; background: var(--paper); font-size: 25px; }
+.go:active, .second:active { scale: .97; }
+.go:focus-visible, .second:focus-visible { background: var(--deep); color: var(--paper); outline: 0; }
+.go:disabled { background: var(--blue); color: var(--paper); cursor: default; scale: 1; }
+
+/* The three lines of a match's score, and the whole of it afterwards. */
+#score li, .ranking li {
+  display: grid;
+  grid-template-columns: 1.5em 1fr auto;
+  align-items: baseline;
+  gap: 8px;
 }
 
-/* M_THERM*, the slider out of DOOM's options menu: a left cap, the middle
-   tiled as far as it has to go, a right cap, and a knob along it. Used here
-   to show a number rather than to take one, which is why it carries
-   role="img" and not a slider role. */
-.therm {
-  position: relative;
-  display: block;
-  height: 13px;
-  background-image: url(assets/doom/ui/m_thermm.png);
-  background-repeat: repeat-x;
-  background-size: 9px 13px;
-  image-rendering: pixelated;
+/* Names are never set above 700. Past that the dot of an i closes onto its
+   stem, and Caio is Calo. */
+#score span, .ranking span { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+#score b, .ranking b { font-weight: 900; }
+
+.ranking { display: grid; gap: 4px 14px; }
+.ranking li { padding: 1px 10px 3px; font-size: 25px; }
+.ranking .me { background: var(--paper); color: var(--deep); }
+
+/* -------------------------------------------------------------- the match */
+
+#hud button { pointer-events: auto; touch-action: none; }
+
+#trigger { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; }
+#trigger:focus-visible { outline: 5px solid var(--hot); outline-offset: -5px; }
+
+#damage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 0 solid var(--hot);
 }
 
-.therm::before,
-.therm::after {
+#wave, #score {
+  position: absolute;
+  z-index: 2;
+  left: var(--left);
+  top: var(--top);
+}
+
+#wave { padding: 7px 14px 9px; font-weight: 700; font-size: 30px; }
+#wave.fresh { animation: arrive .45s steps(4); transform-origin: 0 0; }
+#score { width: 186px; padding: 6px 8px 8px; font-weight: 700; font-size: 23px; }
+#score li { padding: 1px 6px 2px; }
+#score .me { background: var(--paper); color: var(--blue); }
+#score .alone { display: block; font-weight: 600; }
+
+/* How much life there is: a number, and ten marks for whoever only glances. */
+#life {
+  position: absolute;
+  z-index: 2;
+  top: var(--top);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 24px;
+  color: var(--blue);
+  font-weight: 800;
+  font-size: 27px;
+  line-height: 1;
+}
+
+/* As wide as three figures whatever it says, or the marks move with it. */
+#life b { min-width: 37px; -webkit-text-stroke: 6px var(--paper); paint-order: stroke fill; text-align: right; }
+
+#life i {
+  flex: 0 1 auto;
+  width: 76px;
+  height: 16px;
+  padding: 3px;
+  background: var(--paper);
+  clip-path: polygon(
+    3px 0, calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px,
+    100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%,
+    3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px), 0 3px, 3px 3px);
+}
+
+#life i::before {
   content: '';
+  display: block;
+  height: 100%;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 1.5px), var(--paper) 0 10%),
+    linear-gradient(90deg, currentColor calc(var(--lit, 10) * 10%), var(--spent) 0);
+}
+
+#life.low { color: var(--hot); }
+
+#killfeed {
   position: absolute;
-  top: 0;
-  width: 6px;
-  height: 13px;
-  background-size: 6px 13px;
-  image-rendering: pixelated;
+  z-index: 2;
+  right: calc(var(--right) + 60px);
+  top: var(--top);
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+  max-width: 45%;
+  font-size: 21px;
 }
 
-.therm::before { left: -6px; background-image: url(assets/doom/ui/m_therml.png); }
-.therm::after { right: -6px; background-image: url(assets/doom/ui/m_thermr.png); }
+#killfeed .plate { padding: 5px 12px 7px; }
+#killfeed .me { background: var(--paper); color: var(--deep); }
 
-/* DOOM's thermo is a dark red frame around a BLACK channel, with a green
-   knob sliding in it. The first attempt filled that channel in red, which
-   put red on red and made every bar look full — four weapons that are not
-   remotely alike all reading as maxed out.
+/* What happens, what is wrong and what to do: each has a corner of its own
+   lying down, and upright there is only room for a pile. */
+#news { display: contents; }
+#link, #hint { position: absolute; z-index: 2; font-size: 22px; text-align: center; }
+#link { left: var(--left); top: calc(var(--top) + 100px); }
 
-   The fill is the knob's own green instead, taken out of M_THERMO, and the
-   knob is gone: four of these get read side by side and compared, and
-   comparing four filled lengths is far quicker than comparing four knob
-   positions. The channel is 7px tall starting 3px down, which is where the
-   black actually is in the sprite. */
-.therm .fill {
+#tools { position: absolute; z-index: 2; left: var(--left); bottom: var(--bottom); display: flex; gap: 10px; }
+#tools .key, #btn-fire { width: 66px; height: 66px; font-weight: 700; font-size: 29px; }
+#tools svg { width: 32px; height: 32px; }
+#btn-ads[aria-pressed="true"] { --face: var(--blue); color: var(--paper); }
+#tools #btn-reload svg { position: absolute; inset: 4px; width: 58px; height: 58px; stroke-width: 6; stroke-linecap: butt; }
+#btn-reload .spent { stroke: var(--spent); }
+#btn-reload .head { fill: currentColor; stroke: none; }
+#btn-reload b { padding-bottom: 2px; font-size: 26px; }
+/* Nearly empty: it is the colour of what wants pressing. */
+#btn-reload.low:not(:active, :focus-visible) { --face: var(--hot); color: var(--deep); }
+#btn-reload:active .spent, #btn-reload:focus-visible .spent { stroke: var(--blue); }
+body.no-reload #btn-reload, body.no-sights #btn-ads { display: none; }
+
+#btn-fire {
   position: absolute;
-  left: 0;
-  top: 3px;
-  height: 7px;
-  min-width: 2px;
-  /* The weapon's colour, not one green for all six. Four identical green
-     bars on four different weapons said nothing; the length says how much
-     and the colour says of what. */
-  background: linear-gradient(90deg,
-    color-mix(in srgb, var(--accent) 55%, #000),
-    var(--accent));
-  box-shadow: 0 0 7px -2px var(--accent);
+  z-index: 2;
+  right: var(--right);
+  bottom: var(--bottom);
+  display: none;
+  width: 104px;
+  height: 104px;
+  color: var(--deep);
+  --face: var(--hot);
 }
 
-/* ------------------------------------------------------------- the status */
+/* A phone that does not say which way it points: the screen turns you, and
+   the trigger is a button. */
+body.no-gyro #trigger { display: none; }
+body.no-gyro #btn-fire { display: grid; }
 
-#start-status {
-  margin: 20px 0 0;
-  min-height: 2.4em;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--muted);
-  max-width: 34ch;
-}
+#btn-pause { position: absolute; z-index: 5; right: var(--right); top: var(--top); }
 
-#start-status.error { color: var(--warn); }
+body.lefty #tools { left: auto; right: var(--right); flex-direction: row-reverse; }
+body.lefty #btn-fire { right: auto; left: var(--left); }
 
-/* --------------------------------------------------------------- deitado */
+/* Your own blood, and the way back. The face in it is drawn by curtain.js,
+   which leaves it over these words upright and beside them lying down. */
+#curtain { position: absolute; left: 0; top: 0; z-index: 3; }
 
-/* Landscape has a third of the height, and the weapon step is the tallest
-   thing here: four cards plus a title plus two menu items do not fit in
-   390px stacked. The cards go to one row and the menu goes beside them. */
-@media (orientation: landscape) and (max-height: 520px) {
-  #start { align-content: start; }
-
-  #start { --step-max: 860px; }
-
-  #brand { margin-bottom: 2px; }  h2[data-doom] { margin-bottom: 10px; }
-
-  .menu {
-    margin-top: 14px;
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px 18px;
-  }
-
-  #gun-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .gun-art { height: 56px; }
-
-  #start-status { margin-top: 12px; min-height: 1.6em; }}
-
-/* The toast, the link readout and the kill feed were the last three things
-   still wearing the old translucent chip, and over a bright camera frame a
-   translucent chip takes on whatever is behind it — in a green room they
-   came out green. Same plate as everything else, same reason: the contrast
-   has to belong to the cell. */
-#toast {
-  position: fixed;
-  z-index: 11;
-  left: 50%;
-  top: calc(96px + env(safe-area-inset-top));
-  transform: translateX(-50%);
-  --accent: var(--plasma);
-  --cut: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .6);
-  padding: 10px 16px;
-  font-size: 12px;
-  max-width: 88vw;
+#down {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  width: 100%;
+  color: var(--paper);
   text-align: center;
-  color: var(--bone);
+  -webkit-text-stroke: 9px var(--blood);
+  paint-order: stroke fill;
 }
 
-#toast[hidden] { display: none; }
+#down-by { font-weight: 700; font-size: 30px; line-height: .95; }
+/* A name can be fourteen letters long, and it stays on one line. */
+#down-by b { display: block; font-weight: 700; font-size: min(56px, 13.4vw); line-height: .9; white-space: nowrap; }
+#down-count { font-weight: 900; font-size: min(calc(var(--view-h) * .27), 190px); line-height: .74; -webkit-text-stroke-width: 16px; }
 
-/* ------------------------------------------------------------- paisagem */
-
-/* Deitado o problema não é o mesmo: sobra largura e falta altura. A coluna
-   da esquerda que funciona em pé — munição, troca de mão e recarga, uma
-   acima da outra — não cabe em 390 px de altura, e empilhada mesmo assim
-   deixa a tela inteira vazia no meio. Aqui tudo vai para os cantos, que é
-   onde os polegares já estão quando o celular é segurado deitado. */
-@media (orientation: landscape) {
-  #ammo {
-    /* Ao lado da recarga, não acima dela. */
-    left: calc(var(--pad) + 92px + env(safe-area-inset-left));
-    bottom: calc(var(--pad) + 18px + env(safe-area-inset-bottom));
-  }
-
-  body.lefty #ammo {
-    left: auto;
-    right: calc(var(--pad) + 92px + env(safe-area-inset-right));
-  }
-
-  /* Sai do canto de baixo: deitado, o polegar esquerdo cobre a borda
-     inferior inteira e a recarga já mora lá. Vai para o alto, abaixo da
-     vida, longe dos dois polegares. */
-  #btn-hand {
-    bottom: auto;
-    top: calc(var(--pad) + 76px + env(safe-area-inset-top));
-  }
-
-  /* O alarme de conexão volta para o topo: em paisagem há espaço de sobra
-     ao lado da vida, e 64 px abaixo dela cairia no meio da janela do alvo. */
-  #link { top: calc(var(--pad) + env(safe-area-inset-top)); }
-
-  #killfeed { top: calc(var(--pad) + 46px + env(safe-area-inset-top)); }
-
-  /* Um pouco menores: a altura é o recurso escasso agora, e 390 px não
-     comportam dois alvos de 104 e 74 px com folga. */
-  #btn-fire { width: 92px; height: 92px; }
-  #btn-fire::after { width: 36px; height: 36px; }
-  #btn-reload { width: 66px; height: 66px; }
-
-  #vitals { padding: 6px 10px 8px; }
+/* The whole screen answers. This is what says so, on a second sheet of ink:
+   orange on blood is two reds. */
+#down-go {
+  position: relative;
+  isolation: isolate;
+  padding: 14px 26px 18px;
+  color: var(--deep);
+  font-weight: 900;
+  font-size: 34px;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  -webkit-text-stroke: 0;
+  animation: beckon 1.2s steps(1) infinite;
 }
 
-/* Telas muito baixas, como um celular pequeno deitado: encolhe mais um
-   degrau para o HUD não encostar em si mesmo. */
-@media (orientation: landscape) and (max-height: 380px) {
-  :root { --pad: 10px; }
-  #btn-fire { width: 84px; height: 84px; }
-  #btn-reload { width: 60px; height: 60px; }
-  #ammo { left: calc(var(--pad) + 78px + env(safe-area-inset-left)); }
-  body.lefty #ammo { left: auto; right: calc(var(--pad) + 78px + env(safe-area-inset-right)); }
+#down-go::before, #down-go::after { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--hot); clip-path: var(--cut); }
+#down-go::before { background: var(--night); translate: 0 7px; }
+
+#down:focus { outline: 0; }
+#down:focus-visible { outline: 5px solid var(--paper); outline-offset: -9px; }
+
+/* Who is ahead is what you want to know from down there, and whether there is
+   still a line to come back along. */
+body.down #score, body.down #news { z-index: 4; }
+body.down #link { z-index: 4; }
+/* And nothing that would not answer. */
+body.down :is(#killfeed, #hint, #tools, #btn-fire) { visibility: hidden; }
+
+/* ----------------------------------------------------------- the screens */
+
+#screens {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 5;
+  height: var(--page-h);
+  pointer-events: none;
 }
 
-/* --------------------------------------------------------------- states */
+.screen { position: absolute; inset: 0; pointer-events: auto; }
+.back { position: absolute; z-index: 3; left: var(--left); top: var(--top); }
 
-#btn-fire:focus-visible,
-#btn-reload:focus-visible,
-#btn-hand:focus-visible,
-#btn-respawn:focus-visible,
-#btn-start:focus-visible {
-  outline: 3px solid var(--volt);
-  outline-offset: 3px;
+#trouble {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  top: calc(var(--top) + 62px);
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100% - var(--left) - var(--right));
+  background: var(--deep);
+  text-align: center;
 }
 
-#btn-fire:focus-visible { outline-color: #fff; }
+/* Home */
 
-@media (hover: hover) {
-  #btn-reload:hover, #btn-hand:hover, #btn-fire:hover { filter: brightness(1.2); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
-}
-
-/* ------------------------------------------------------------------ sights */
-
-/* Above the trigger, in the same cluster, so it mirrors for a left-handed
-   player without a rule of its own. Smaller than the trigger because it is
-   pressed once per engagement and the trigger is pressed constantly — and
-   because the thumb travels to it from the trigger, so the two must not be
-   one continuous target. */
-#btn-ads {
-  -webkit-appearance: none;
-  appearance: none;
-  touch-action: manipulation;
+h1 {
   position: absolute;
-  right: 14px;
-  bottom: 124px;
-  width: 64px;
-  height: 64px;
+  z-index: 2;
+  color: var(--hot);
+  font-weight: 900;
+  line-height: .78;
+  text-transform: uppercase;
+  /* Thick enough to close the gaps inside the E and the one between the leg of
+     the P and the foot of the X: half closed, they are dirt. */
+  letter-spacing: .02em;
+  -webkit-text-stroke: .26em var(--paper);
+  paint-order: stroke fill;
+}
+
+#home-hint { position: absolute; z-index: 2; }
+
+.mark {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  translate: -50% 0;
+  text-align: center;
+}
+
+.mark .art { position: relative; display: grid; place-items: end center; width: 100%; }
+.mark .art canvas { display: block; }
+#home-imp { position: relative; }
+#home-portal { position: absolute; left: 50%; bottom: 0; translate: -50% 17%; }
+
+.tag {
+  position: relative;
+  display: grid;
+  gap: 1px;
+  padding: 7px 16px 9px;
+  background: var(--hot);
+  clip-path: var(--cut);
+  font-weight: 700;
+  font-size: 21px;
+}
+
+.tag b { font-weight: 900; font-size: 42px; line-height: .8; text-transform: uppercase; }
+.mark:active .tag { scale: .97; }
+.mark:focus-visible { outline: 0; }
+.mark:focus-visible .tag { background: var(--deep); color: var(--paper); }
+.mark.shot .art { animation: struck .34s steps(3); }
+
+/* Weapons */
+
+#gun-title {
+  position: fixed;
+  z-index: 2;
+  left: 50%;
+  translate: -50% -50%;
+  color: var(--hot);
+  font-weight: 900;
+  line-height: .78;
+  text-transform: uppercase;
+  white-space: nowrap;
+  -webkit-text-stroke: .1em var(--paper);
+  paint-order: stroke fill;
+}
+
+#gun-tabs { position: absolute; display: grid; gap: 6px; }
+
+#gun-tabs button {
+  position: relative;
+  isolation: isolate;
   display: grid;
   place-items: center;
-  border: 0;
-  border-radius: 50%;
-  --accent: var(--plasma);
-  background:
-    radial-gradient(90% 90% at 50% 18%,
-      color-mix(in srgb, var(--accent) 16%, transparent),
-      transparent 62%),
-    linear-gradient(180deg, #16100f, #080606);
-  box-shadow:
-    inset 0 0 0 2px color-mix(in srgb, var(--accent) 65%, transparent),
-    0 0 18px -6px var(--accent),
-    0 5px 14px rgba(0, 0, 0, .55);
-  color: var(--bone);
-  pointer-events: auto;
-  transition: background .1s, color .1s, box-shadow .1s;
+  height: var(--tab);
+  background: var(--blue);
+  clip-path: var(--cut);
 }
 
-#btn-ads svg {
-  width: 26px;
-  height: 26px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-
-/* Pressed is gold, the same mark the chosen weapon card wears, because it
-   is the same idea: this is the one that is currently on. */
-#btn-ads[aria-pressed="true"] {
-  background: var(--plasma);
-  box-shadow: 0 0 26px -4px var(--plasma), inset 0 -3px 0 rgba(0, 0, 0, .3);
-  color: #04131a;
-}
-
-#btn-ads:active { transform: translateY(2px) scale(.97); }
-
-#btn-ads:focus-visible {
-  outline: 3px solid var(--volt);
-  outline-offset: 2px;
-}
-
-/* The camera has no zoom on this device: the button still aims, so it stays
-   usable, but it stops claiming a magnification it cannot deliver. */
-#btn-ads.no-zoom[aria-pressed="true"] {
-  background: linear-gradient(180deg, #16100f, #080606);
-  color: var(--bone);
-  box-shadow: inset 0 0 0 2px var(--plasma);
-}
-
-/* The magnification actually achieved, in DOOM's letters. Above the
-   crosshair and not below it: aiming brings the weapon UP from the bottom
-   edge, so below the crosshair is exactly where the barrel ends up and the
-   reading was printed on top of it. */
-#ads-zoom {
+#gun-tabs button::before {
+  content: '';
   position: absolute;
-  left: 50%;
-  top: 50%;
-  margin-top: -58px;
-  transform: translateX(-50%);
+  inset: 3px;
+  z-index: -1;
+  background: var(--face, var(--paper));
+  clip-path: var(--cut);
+}
+
+#gun-tabs [aria-pressed="true"] { --face: var(--hot); }
+#gun-tabs button:focus-visible { background: var(--hot); --face: #fff; outline: 0; }
+#gun-tabs [aria-pressed="true"]:focus-visible { background: var(--paper); --face: var(--hot); }
+
+#gun-stats { position: absolute; display: grid; gap: 5px; }
+
+#gun-stats div {
   display: flex;
-  opacity: 0;
-  transition: opacity .12s;
-  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .9));
+  align-items: baseline;
+  justify-self: start;
+  gap: 9px;
+  padding: 4px 14px 6px 12px;
+  background: var(--paper);
+  clip-path: var(--cut);
 }
 
-body.ads #ads-zoom { opacity: 1; }
+#gun-stats dt { order: 2; }
+#gun-stats dd { color: var(--blue); font-weight: 900; font-size: 34px; line-height: .9; }
+#gun-go { position: absolute; }
 
-@media (prefers-reduced-motion: reduce) {
-  #ads-zoom { transition: none; }
-}
+/* The duel's room */
 
-/* Landscape: the trigger cluster sits lower, so the sights button follows
-   it rather than floating into the middle of the view. */
-@media (orientation: landscape) and (max-height: 520px) {
-  #btn-ads { bottom: 104px; width: 56px; height: 56px; }
-  #btn-ads svg { width: 22px; height: 22px; }
-}
-
-/* ------------------------------------------------------ weapon exceptions */
-
-/* The chainsaw has no magazine and nothing to sight down. Hiding the two
-   controls it cannot use beats leaving them there doing nothing — an inert
-   button reads as a broken one, and the ammo readout would sit on a
-   permanent zero, which reads as empty. */
-body.no-ammo #ammo { display: none; }
-body.no-sights #btn-ads { display: none; }
-
-/* ------------------------------------------------------------- gun dots */
-
-/* Where you are in the arsenal. Dots and not a number, because the count is
-   about to grow and six dots read at a glance where "4/6" has to be read. */
-/* An empty <p role="status"> is still a <p>: two 16px margins of nothing,
-   which on a plate is sixteen pixels of bare metal twice over. It only has
-   margins when it has something to say. */
-#start-status:empty { display: none; margin: 0; }
-
-#gun-dots {
-  display: flex;
-  justify-content: center;
-  gap: var(--s2);
-  margin-top: var(--s3);
-  min-height: 10px;
-}
-
-#gun-dots i {
-  display: block;
-  width: 7px;
-  height: 7px;
-  background: rgba(255, 235, 223, .22);
-  transform: rotate(45deg);
-  transition: background .15s, transform .15s, box-shadow .15s;
-}
-
-/* Turned forty-five degrees, so six of them read as a row of rivets rather
-   than as a carousel widget from a website. */
-#gun-dots i.on {
-  background: var(--amber);
-  transform: rotate(45deg) scale(1.35);
-  box-shadow: 0 0 10px -1px var(--amber);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #gun-cards, .gun-card, #gun-dots i { transition: none; }
-}
-
-/* -------------------------------------------------------------- modes */
-
-/* Two ways to play, stacked. A line of plain type under each, because
-   "DUELO" and "INVASAO" do not tell a first-time player that one needs a
-   second phone and the other does not. */
-.menu.modes { gap: var(--s5); }
-
-.menu.modes li {
-  display: flex;
-  flex-direction: column;
+.sheet {
+  position: absolute;
+  display: grid;
   align-items: center;
-  gap: var(--s2);
+  background: var(--paper);
+  box-shadow: 8px 8px 0 var(--blue);
 }
 
-.menu.modes p {
+.sheet h2 { font-weight: 700; font-size: 40px; line-height: .86; }
+#lobby-qr { display: grid; justify-items: center; gap: 6px; font-size: 20px; text-align: center; }
+#lobby-qr svg { display: block; width: 100%; fill: var(--blue); stroke: none; }
+#lobby-who { display: grid; align-content: start; gap: 8px; min-width: 0; }
+#lobby-who ol { display: grid; grid-auto-rows: 1fr; gap: 1px 14px; }
+
+#lobby-who li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 7px 2px;
+  font-weight: 500;
+  font-size: 22px;
+}
+
+#lobby-who li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lobby-who li i { color: var(--blue); font-weight: 500; }
+#lobby-who .free { align-self: end; height: 2px; margin: 0 7px 8px; padding: 0; background: var(--spent); }
+#lobby-who .me { background: var(--blue); color: var(--paper); }
+#lobby-who .me i { color: inherit; }
+
+/* The button says several things in turn, and none of them moves the form. */
+#lobby-you { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 8px; min-width: 0; }
+#lobby-you label { font-size: 22px; line-height: .8; }
+
+input {
+  width: 100%;
+  height: 46px;
+  padding: 0 10px;
+  border: 4px solid var(--blue);
+  border-radius: 0;
+  background: #fff;
+  color: var(--deep);
+  font: 700 27px/1 Zero, Handjet, ui-monospace, monospace;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+input::placeholder { color: #5f58a8; opacity: 1; }
+input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
+
+.weapon { display: flex; align-items: center; gap: 10px; height: 44px; }
+.held { display: grid; flex: 1; place-items: center start; height: 100%; }
+
+.small {
+  flex: none;
+  height: 44px;
+  padding: 0 12px 2px;
+  background: var(--blue);
+  color: var(--paper);
+  clip-path: var(--cut);
+  font-weight: 700;
+  font-size: 21px;
+  white-space: nowrap;
+}
+
+.small:active, .small:focus-visible { background: var(--deep); outline: 0; }
+
+/* Pause, and how it went */
+
+#pause {
+  display: grid;
+  align-content: center;
+  justify-content: center;
+  gap: 18px 44px;
+  background: rgba(36, 23, 201, .94);
+  color: var(--paper);
+}
+
+#pause h2, #end h2 { font-weight: 700; font-size: 50px; line-height: .86; text-wrap: balance; }
+.says { display: grid; align-content: center; gap: 10px; min-width: 0; }
+.does { display: grid; align-content: center; gap: 10px; }
+.says p { font-weight: 500; font-size: 26px; text-wrap: pretty; }
+
+#end { background: var(--rising, var(--hot)); }
+#end .go { background: var(--blue); color: var(--paper); }
+#end .go:focus-visible { background: var(--deep); }
+#end-number { position: absolute; color: var(--blue); font-weight: 900; line-height: .72; }
+#end .says { position: absolute; }
+#end .ranking .me { background: var(--blue); color: var(--paper); }
+
+.next { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; }
+.next .go { grid-column: 1 / -1; }
+
+/* Paused: the room stays, and what is written over it steps aside. */
+body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidden; }
+
+/* ------------------------------------------------------------ lying down */
+
+@media (orientation: landscape) {
+  h1 { left: 50%; top: calc(var(--top) + 6px); translate: -50% 0; font-size: min(calc(var(--page-h) * .27), 10.5vw, 150px); word-spacing: .12em; white-space: nowrap; }
+  #home-hint { right: var(--right); top: var(--top); }
+  .mark { bottom: var(--bottom); width: clamp(220px, 26vw, 330px); }
+  .mark .art { height: min(calc(var(--page-h) * .44), 300px); }
+  #go-invasion { left: 22%; }
+  #go-duel { left: 78%; }
+
+  #gun-title { top: calc(var(--view-y) + var(--view-h) * .45); }
+  #gun-tabs { left: 50%; top: var(--top); translate: -50% 0; grid-template-columns: repeat(6, clamp(66px, 11.6vw, 98px)); }
+  #gun-stats { left: var(--left); bottom: var(--bottom); }
+  #gun-go { right: var(--right); bottom: var(--bottom); width: 190px; }
+
+  .sheet {
+    left: calc(var(--left) + 64px);
+    right: calc(var(--right) + 8px);
+    top: 50%;
+    translate: 0 -50%;
+    grid-template-columns: min(calc(var(--page-h) * .56), 24%) minmax(0, 1fr) 240px;
+    gap: 24px;
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 18px 22px;
+  }
+
+  .sheet h2 { font-size: 34px; }
+  #lobby-who { align-self: stretch; align-content: center; }
+  /* Straight over the crosshair, where a glance is shortest. */
+  #life { left: 50%; translate: -50% 0; }
+  /* As far as that and no further, however long the two names are; and one
+     line at a time while there is something to say under it. */
+  #killfeed { max-width: calc(50% - var(--right) - 60px - 66px); }
+  #news:has(#hint:not([hidden])) #killfeed .plate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  #news:has(#hint:not([hidden])) #killfeed :nth-child(n + 2) { display: none; }
+  /* Under it, and not beside the gun: the widest of them is as wide as the
+     space down there. */
+  #hint { left: 50%; top: calc(var(--top) + 38px); translate: -50% 0; width: max-content; max-width: 340px; }
+  #score:not([hidden]) ~ #news #hint { left: max(50%, calc(var(--left) + 364px)); }
+
+  #pause { grid-template-columns: minmax(0, auto) 280px; padding: 12px var(--right) 12px var(--left); }
+  #pause .says { max-width: 420px; }
+  #pause.duel .ranking, #end .ranking { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  #end-number { left: 25%; top: 50%; translate: -50% -50%; font-size: min(calc(var(--page-h) * 1.18), 440px); }
+  #end-number[data-long="2"] { font-size: min(calc(var(--page-h) * .92), 340px); }
+  #end-number[data-long="3"] { font-size: min(calc(var(--page-h) * .66), 260px); }
+  #end .says { right: calc(var(--right) + 10px); top: 50%; translate: 0 -50%; width: 47%; }
+
+  /* Under the score, and beside the face: `faceAt` in curtain.js. */
+  #down { align-content: center; justify-content: start; padding: calc(var(--top) + 100px) 0 var(--bottom) var(--left); gap: 10px; }
+  #down > * { justify-self: center; }
+  #down-by { min-width: 264px; }
+  #down-by b { font-size: 40px; }
+  #down-count { font-size: min(calc(var(--view-h) * .36), 150px); }
+}
+
+/* Wide enough for the three of them side by side: the score, what happened,
+   and the face. */
+@media (orientation: landscape) and (min-width: 800px) {
+  #down { justify-content: center; padding: 0 11% 0 0; }
+  #down-by b { font-size: 44px; }
+  #down-count { font-size: min(calc(var(--view-h) * .56), 190px); }
+}
+
+/* A phone lying down with Safari's bars out: 280 pixels, sometimes less. */
+@media (orientation: landscape) and (max-height: 330px) {
+  #gun-title { top: calc(var(--view-y) + var(--view-h) * .42); }
+  .tag { padding-block: 5px 7px; font-size: 19px; }
+  .tag b { font-size: 36px; }
+  #gun-stats { gap: 3px; }
+  #gun-stats div { padding-block: 2px 4px; }
+  .go { height: 54px; }
+  .second { height: 44px; }
+  .sheet { gap: 20px; padding: 12px 18px; }
+  #lobby-who { gap: 5px; }
+  #lobby-who li { font-size: 20px; line-height: 1; }
+  #lobby-you { gap: 6px; }
+  .says, .does { gap: 8px; }
+  .says p { font-size: 23px; }
+  #pause h2, #end h2 { font-size: 38px; }
+  #end .says { width: 54%; }
+  #end-number { left: 23%; }
+  .next { grid-template-columns: 1.6fr 1.3fr .8fr; gap: 8px; }
+  .next .go { grid-column: auto; padding-inline: 8px; font-size: 29px; }
+  .next .second { height: 54px; padding-inline: 6px; }
+  .ranking { gap: 2px 10px; }
+  .ranking li { padding-block: 0 2px; font-size: 21px; }
+}
+
+/* --------------------------------------------------------------- upright */
+
+@media (orientation: portrait) {
+  /* One over the other, and each the other way round: what it is on one side
+     and what it is called on the other, overlapping, so that nobody has to
+     work out which name goes with which. Side by side they had six pixels
+     between them. There is no weapon here to be told to aim. */
+  #home {
+    --art: min(46vw, calc(var(--page-h) * .29));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: calc(var(--top) + 8px) var(--right) calc(var(--bottom) + 6px) var(--left);
+  }
+
+  h1 { position: relative; font-size: min(26vw, calc(var(--page-h) * .17), 190px); word-spacing: .12em; white-space: nowrap; }
+  #home-hint { display: none; }
+
+  .mark {
+    position: relative;
+    translate: none;
+    align-items: end;
+    width: 100%;
+    max-width: calc(var(--art) * 2.1);
+  }
+
+  #go-invasion { grid-template-columns: var(--art) minmax(0, 1fr); }
+  #go-duel { grid-template-columns: minmax(0, 1fr) var(--art); }
+  .mark .art { height: calc(var(--art) * .9); }
+  /* The portal is taller than what is coming out of it, above and below. */
+  #go-invasion { margin-bottom: calc(var(--art) * .2); }
+  #go-invasion .art { height: calc(var(--art) * 1.42); }
+  #go-duel .art { order: 2; }
+
+  .tag { justify-self: stretch; margin-bottom: calc(var(--art) * .12); padding: .42em 4px .6em; font-size: max(16px, calc(var(--art) * .108)); white-space: nowrap; }
+  .tag b { font-size: 2.5em; }
+  #go-invasion .tag { margin-left: calc(var(--art) * -.1); }
+  /* These stand in front of their name, so the words keep clear of a boot. */
+  #go-duel .tag { margin-right: calc(var(--art) * -.1); padding-right: calc(var(--art) * .1 + 4px); }
+
+  /* All there is to say about the gun is above it, and nothing is on it. */
+  #guns { display: grid; align-content: start; gap: var(--gap); padding: calc(var(--top) + 62px) var(--right) 0 var(--left); --gap: 10px; }
+  #gun-tabs, #gun-stats, #gun-go { position: static; }
+  #gun-title { top: calc(var(--top) + 62px + var(--tab) * 2 + 6px + 10px + var(--title) / 2); }
+  #gun-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #gun-stats { margin-top: calc(var(--title) + var(--gap)); grid-template-columns: repeat(3, 1fr); }
+  #gun-stats div { display: grid; align-content: start; justify-self: stretch; gap: 0; font-size: 20px; }
+  #gun-stats dt { order: 0; }
+  #gun-stats dd { order: -1; }
+
+  .sheet {
+    left: var(--left);
+    right: calc(var(--right) + 8px);
+    top: calc(var(--top) + 64px);
+    gap: 16px;
+    padding: 20px;
+  }
+
+  #lobby-qr { grid-template-columns: min(44%, 170px) 1fr; align-items: center; gap: 16px; font-size: 26px; text-align: left; }
+  #lobby-who ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #news {
+    position: absolute;
+    z-index: 2;
+    left: var(--left);
+    right: var(--right);
+    top: calc(var(--top) + 102px);
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+  }
+  /* Under the face, wherever curtain.js had room for it. */
+  #down { align-content: start; padding-top: calc(var(--face-end) + 10px); }
+  /* In what the panel and the pause leave between them. */
+  #life { left: calc(var(--left) + 108px); right: calc(var(--right) + 50px); top: calc(var(--top) + 13px); }
+  #score { width: clamp(146px, 46.5vw, 186px); }
+  #score:not([hidden]) ~ #life { left: calc(var(--left) + clamp(146px, 46.5vw, 186px)); padding: 0 9px 0 11px; }
+  #killfeed, #link, #hint { position: static; max-width: 100%; }
+  #killfeed { justify-items: center; }
+  /* One thing at a time: what is wrong before what to do about nothing. */
+  #link:not([hidden]) ~ #hint { display: none; }
+
+  /* One over the other: side by side the second stood on the hand. */
+  #tools, body.lefty #tools { flex-direction: column-reverse; }
+
+  #pause { grid-template-columns: min(320px, 82vw); }
+  #end-number { left: 50%; top: calc(var(--top) + 14px); translate: -50% 0; font-size: min(calc(var(--page-h) * .6), 460px); }
+  #end-number[data-long="2"] { font-size: min(calc(var(--page-h) * .42), 320px); }
+  #end-number[data-long="3"] { font-size: min(calc(var(--page-h) * .3), 230px); }
+  #end .says { left: calc(var(--left) + 6px); right: calc(var(--right) + 6px); bottom: max(26px, var(--bottom)); }
+}
+
+/* The smallest phone there is, with Safari's bars out. */
+@media (orientation: portrait) and (max-height: 620px) {
+  :root { --tab: 44px; }
+  #guns { --gap: 8px; }
+  #gun-title { top: calc(var(--top) + 62px + var(--tab) * 2 + 6px + 8px + var(--title) / 2); }
+  .sheet { gap: 10px; padding: 12px 16px; }
+  .sheet h2 { font-size: 32px; }
+  #lobby-qr { grid-template-columns: 100px 1fr; }
+  #lobby-who { gap: 5px; }
+  #lobby-you { gap: 6px; }
+  .go { height: 54px; }
+  /* There is no room over the crosshair for more than one thing to read. */
+  #killfeed :nth-child(n + 2), #news:has(#hint:not([hidden])) #killfeed { display: none; }
+}
+
+/* That phone again, with its whole screen set to large. The lines for whoever
+   is still to come go first, and with a full room it can be scrolled. */
+@media (orientation: portrait) and (max-height: 500px) {
+  .sheet { top: calc(var(--top) + 56px); max-height: calc(var(--page-h) - var(--top) - 66px); overflow-y: auto; }
+  #lobby-qr { grid-template-columns: 76px 1fr; font-size: 22px; }
+  #lobby-who .free { display: none; }
+}
+
+/* A mouse, for trying it at a desk. A phone has no hover to get stuck on. */
+@media (hover: hover) {
+  .key:hover { --face: var(--deep); color: var(--paper); }
+  .mark:hover .tag, .go:hover:not(:disabled), .second:hover, .small:hover, #end .go:hover { background: var(--deep); color: var(--paper); }
+  #gun-tabs button:hover { background: var(--hot); }
+  #gun-tabs [aria-pressed="true"]:hover { background: var(--deep); }
+}
+
+/* ---------------------------------------------------------------- moving */
+
+@keyframes arrive { 0% { scale: 1.7; } 100% { scale: 1; } }
+@keyframes beckon { 0%, 100% { scale: 1; } 50% { scale: 1.05; } }
+@keyframes struck { 0%, 66% { scale: 1.1; filter: brightness(0) invert(1); } 100% { scale: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
+}
+
+/* --------------------------------------------------- ?debug=1, for a phone */
+
+#diag {
+  position: absolute;
+  z-index: 2;
+  left: var(--left);
+  top: calc(var(--top) + 110px);
   margin: 0;
-  max-width: 30ch;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-  text-align: center;
-  text-wrap: balance;
+  padding: 6px 10px;
+  background: var(--paper);
+  color: var(--deep);
+  font: 500 12px/1.3 ui-monospace, Menlo, Consolas, monospace;
 }
 
+.lock { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; stroke-width: 1.5; }
+.lock path { stroke: var(--deep); }
+.lock.picked path { stroke: var(--hot); }

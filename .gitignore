@@ -9,3 +9,4 @@ cross*.png
 # sobras de captura de tela na raiz
 /left.png
 /right.png
+__pycache__/

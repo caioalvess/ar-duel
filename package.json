@@ -1,12 +1,13 @@
 {
-  "name": "ar-duel",
+  "name": "pxl-duel",
   "version": "0.1.0",
   "description": "AR phone-camera arena shooter",
   "scripts": {
     "dev": "node tools/dev.mjs",
     "start": "node server/index.js",
     "lan": "node server/index.js --lan",
-    "tunnel": "node tools/dev.mjs"
+    "tunnel": "node tools/dev.mjs",
+    "check": "node tools/check-arsenal.mjs"
   },
   "type": "module",
   "dependencies": {

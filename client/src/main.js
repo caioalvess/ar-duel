@@ -1,7 +1,15 @@
 import { CONFIG } from '/shared/config.js';
 import { World } from './world.js';
 import { DoomWeapon, DOOM_WEAPONS, DOOM_DEFAULT } from './doom-weapon.js';
+import { TIC_MS, UNIT_M, noisesOf, shotsPerPull, soundsOf } from './arsenal.js';
+import { Crosshair } from './crosshair.js';
+import { Curtain } from './curtain.js';
+import { drawAgain } from './ink.js';
+import { keep, kept } from './saved.js';
+import { Bolts } from './bolts.js';
+import { Flow } from './flow.js';
 import { Look } from './look.js';
+import { Steps } from './steps.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
 import { Hud } from './hud.js';
@@ -9,36 +17,56 @@ import { CameraFeed } from './feed.js';
 import { Sfx } from './audio.js';
 import { PeopleTracker } from './people.js';
 import { pickTarget, resolveHit, distanceOf } from './hitbox.js';
-import { buildMenu } from './menu.js';
 import { Blood } from './blood.js';
 import { Monsters } from './monsters.js';
-import { bodyHeight } from './body.js';
+import { Portals } from './portal.js';
+import { MenuRoom } from './room.js';
+import { stage, view, onView } from './view.js';
 import { Vector3 } from 'three';
 
-/** Scratch vectors for projecting a monster onto the screen. */
-const MON_POINT = new Vector3();
-const MON_FEET = new Vector3();
+/** Scratch: which way the shot is going. */
+const SHOT_DIR = new Vector3();
 
 const P = CONFIG.player;
-const W = CONFIG.weapon;
 const GUNS = CONFIG.weapons;
-/** DOOM's cadence is the length of the firing animation, in tics of 1/35 s. */
-const TIC_MS = 1000 / 35;
 const V = CONFIG.vision;
 
+/** Half of DOOM's spread lands inside this much of it: a triangle's median. */
+const HALF_OF_SPREAD = 0.293;
+
 const TURN_TAU = 0.13;   // seconds of smoothing on the turn-rate estimate
+/** Turning slower than this, the room is as good as still. Radians a second. */
+const CALM_TURN = 0.12;
+/**
+ * No web page is told how hot the phone is. What it can tell is that the
+ * pictures have stopped coming on time: fewer than this a second, for this
+ * many counts on end, at two counts a second.
+ */
+const HOT_FPS = 54;
+const HOT_COUNTS = 8;
 const ZERO_DRIFT = { dx: 0, dy: 0 };
 // Keep tan() away from its asymptote; past this the reading is useless anyway.
 const clampRad = (a) => Math.max(-1.22, Math.min(1.22, a));
+/** How far off somebody is taken to be when the picture cannot say. */
+const SOMEBODY_M = 2.5;
+
+const between = ([near, far]) => near + Math.random() * (far - near);
+
+/** How far off a portal opens, in metres. */
+const GATE_M = [5.6, 6.4];
+/** How long between one coming through it and the next. */
+const OUT_MS = [520, 820];
+/** It stays open this long behind the last of them. */
+const SHUT_MS = 900;
 
 /**
- * How wide a wave's fan is, each side of where you are looking.
+ * How wide they fan out once they are through, each side of the portal.
  *
- * Seventy degrees against a camera that sees about fifty across in
- * portrait: wide enough that the ones on the ends are off screen and have
- * to be found, narrow enough that none of them starts behind you.
+ * Forty degrees against a camera that sees about twenty each side upright:
+ * wide enough that the ones on the ends have to be followed, and nobody ends
+ * up behind you.
  */
-const FRONT_ARC = (70 * Math.PI) / 180;
+const FAN = (40 * Math.PI) / 180;
 
 /**
  * What a wave can draw from.
@@ -47,17 +75,18 @@ const FRONT_ARC = (70 * Math.PI) / 180;
  * whatever is unlocked - so the zombie thins out on its own as the harder
  * things arrive, instead of needing a schedule of its own.
  *
- * `dist` is how far out it comes in. The flyers start further back
- * because the cacodemon holds station at three and a half metres, and one
- * that spawned at four would arrive already parked.
+ * How far off each of them stays is its own business: see `hold` in
+ * monsters.js. All but the demon stay, and throw things.
  */
 const WAVE_TABLE = [
-  { kind: 'zombie', from: 1, weight: 10, dist: [4.2, 6.5] },
-  { kind: 'soul', from: 2, weight: 4, dist: [5.0, 7.5] },
-  { kind: 'imp', from: 3, weight: 6, dist: [4.2, 6.5] },
-  { kind: 'demon', from: 5, weight: 3, dist: [4.5, 7.0] },
-  { kind: 'cacodemon', from: 6, weight: 2, dist: [7.0, 9.0] },
+  { kind: 'zombie', from: 1, weight: 10 },
+  { kind: 'soul', from: 2, weight: 4 },
+  { kind: 'imp', from: 2, weight: 6 },
+  { kind: 'cacodemon', from: 4, weight: 2 },
+  { kind: 'demon', from: 5, weight: 3 },
 ];
+/** The wave from which they come at you as fast as they are going to. */
+const HASTY_WAVE = 10;
 
 class Game {
   constructor() {
@@ -69,25 +98,53 @@ class Game {
     this.net = new Net();
     this.hud = new Hud();
     this.weapon = new DoomWeapon(document.getElementById('gun2d'), this.sfx);
-    this.blood = new Blood(document.getElementById('blood'));
-    this.monsters = new Monsters(this.world, this.sfx);
+    this.crosshair = new Crosshair();
+    this.bolts = new Bolts(this.sfx);
+    // A plasma ball comes out from behind the gun that fired it.
+    this.weapon.drawBehind = (ctx) => this.bolts.draw(ctx, {
+      camera: this.world.camera,
+      lens: this.lensPx() * this.weapon.dpr,
+      now: this.last,
+      muzzleY: this.weapon.muzzleY,
+      mid: this.weapon.mid,
+      tall: stage.h * this.weapon.dpr,
+    });
+    // The super shotgun's shells go in partway through its own animation,
+    // and that is the moment the counter fills.
+    this.weapon.onLoad = () => { this.ammo = this.gun.mag; };
+    this.blood = new Blood(document.getElementById('blood'), this.world);
+    /** Where the last shot at somebody went in, out in the room. */
+    this.wound = new Vector3();
+    this.steps = new Steps(this.look);
+    this.monsters = new Monsters(this.world, this.sfx, this.steps);
+    this.portals = new Portals(this.world, this.sfx);
+    this.curtain = new Curtain(document.getElementById('curtain'));
+    this.room = new MenuRoom(document.getElementById('room'));
 
-    /** 'pvp' against another phone, 'pve' against DOOM. */
-    this.mode = 'pvp';
+    /** 'pvp' against other phones, 'pve' against DOOM. */
+    this.mode = 'pve';
     this.wave = 0;
     this.kills = 0;
     this.nextWaveAt = 0;
+    /** The portal that is open, and what is still to come out of it. */
+    this.gate = null;
+    this.queue = [];
 
     this.tracker = new PeopleTracker(this.feed.el);
     // The tracker records where we were aiming when it grabbed each frame, so
     // readAim() can throw away a reading we have since turned away from.
     this.tracker.getPose = () => ({ yaw: this.look.yaw, pitch: this.prevPitch });
-    this.world.onResize = () => { this.weapon.resize(); this.blood.resize(); };
+    this.tracker.getDrift = (pose) => this.aimDrift(pose);
+    this.world.onResize = () => {
+      this.weapon.resize();
+      this.blood.resize();
+      this.curtain.resize();
+    };
 
     this.hp = P.maxHp;
     this.alive = true;
-    this.deadBy = '';
-    this.canRespawnAt = 0;
+    /** When the way back opens, on the frame clock. */
+    this.backAt = 0;
     // DOOM's numbers for whichever weapon this player carries; the server
     // uses the same table, so prediction and authority cannot drift apart.
     this.gun = GUNS[pickedWeapon()] || GUNS.pistol;
@@ -95,8 +152,23 @@ class Game {
     this.reloading = false;
     this.reloadEndsAt = 0;
     this.nextShotAt = 0;
+    /** Shots still owed from this pull: the chaingun always fires two. */
+    this.burst = 0;
+    /** DOOM's player->refire: pulls since the trigger last came up. */
+    this.refire = 0;
+    this.wantReload = false;
     this.lastHeadingAt = 0;
-    this.running = false;
+    /** In a match, as opposed to on any of the screens round one. */
+    this.playing = false;
+    this.paused = false;
+    /** How long the frame clock has been stopped for, altogether. */
+    this.held = 0;
+    /** What the screens want behind them; see `behind`. */
+    this.scenery = { weapon: null, cross: false, gate: null };
+    /** The frame clock. Everything the gun does is timed on it. */
+    this.last = 0;
+    /** The frame before that one. */
+    this.before = 0;
 
     /**
      * Aiming down sights.
@@ -116,6 +188,7 @@ class Game {
 
     /** What is under the crosshair right now, refreshed every frame. */
     this.aim = null;
+    this.foe = null;
     this.aimAt = 0;
 
     this.prevYaw = 0;
@@ -125,8 +198,20 @@ class Game {
     this.frames = 0;
     this.fpsAt = 0;
     this.fps = 0;
+    /** Counts on end that were short of pictures, and whether that is the heat. */
+    this.late = 0;
+    this.hot = false;
+
+    /** What the match has to say to whatever is running it. */
+    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {} };
 
     this._bind();
+    this.world.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+  /** The frame clock, now. */
+  get now() {
+    return performance.now() - this.held;
   }
 
   // ---------------------------------------------------------------- wiring
@@ -135,256 +220,409 @@ class Game {
     this.input.onReload = () => this.tryReload();
     this.input.onAds = (on) => this.setAds(on);
     this.input.onSwapHand = () => this.setHand(this.weapon.hand === 'left' ? 'right' : 'left');
-    this.input.onRespawn = () => {
-      if (this.alive || Date.now() < this.canRespawnAt) return;
-      if (this.mode === 'pve') { this.reviveFromInvasion(); return; }
-      this.net.sendRespawn();
-    };
+    this.input.onPause = () => this.pause();
+    document.getElementById('down').addEventListener('click', () => {
+      if (!this.alive && this.now >= this.backAt) this.net.sendRespawn();
+    });
 
     const n = this.net.on;
+    const nameOf = (id, name) => (id === this.net.id ? 'Você' : name);
 
-    n.joined = (p) => {
-      if (p.id !== this.net.id) this.hud.toast(p.name + ' entrou');
+    n.line = (up) => {
+      // Whoever was on the board is not known to be there any more.
+      if (!up) this.net.players.clear();
+      this.on.room();
+    };
+
+    n.player = (p, was) => {
+      this.countRivals();
+      this.on.room();
+      if (!this.playing || p.id === this.net.id) return;
+      if (p.playing && !was?.playing) this.hud.killfeed(`${p.name} entrou`);
+      else if (!p.playing && was?.playing) this.hud.killfeed(`${p.name} saiu`);
+    };
+
+    n.left = (id, gone) => {
+      this.countRivals();
+      this.on.room();
+      if (this.playing && gone?.playing) this.hud.killfeed(`${gone.name} saiu`);
     };
 
     n.hit = (m) => {
+      if (!this.playing) return;
       if (m.by === this.net.id) {
-        this.hud.hitmarker(m.kill ? 'kill' : m.zone === 'head' ? 'head' : '');
+        this.crosshair.hit(this.last, m.kill ? 'kill' : m.zone === 'head' ? 'head' : '');
         this.sfx.play(m.kill ? 'kill' : m.zone === 'head' ? 'head' : 'hit');
         navigator.vibrate?.(m.kill ? [30, 40, 30] : 12);
-        this.spillBlood(m);
+        // P_SpawnBlood is for bullets and blades. A missile bursts instead.
+        if (!this.weapon.spec.projectile) this.spillBlood(m);
       }
       if (m.on === this.net.id) {
         this.hp = m.hp;
-        this.hud.tookDamage(this.bearingFromHeading(m.heading), m.dmg);
-        this.sfx.play('hurt');
-        navigator.vibrate?.(45);
+        this.stung(this.bearingFromHeading(m.heading), m.dmg);
       }
     };
 
     n.died = (m) => {
-      if (m.id === this.net.id) {
-        this.alive = false;
-        this.hp = 0;
-        this.deadBy = m.killerName;
-        this.canRespawnAt = m.canRespawnAt;
-        // Drop the sights. The button is hidden while dead, so leaving them
-        // up would come back from the respawn zoomed in, with no control on
-        // screen to undo it.
-        this.input.setAiming(false);
-        this.sfx.play('die');
-        navigator.vibrate?.([60, 50, 120]);
-      }
-      this.hud.killfeed(`${m.killerName} > ${m.victimName}`);
+      if (!this.playing) return;
+      // Your own is written across the whole screen: see `fall`.
+      if (m.id === this.net.id) this.fall(m.killerName, m.respawnIn);
+      else this.hud.killfeed(`${nameOf(m.by, m.killerName)} derrubou ${m.victimName}`, m.by === this.net.id);
     };
 
     n.spawn = (m) => {
-      if (m.id !== this.net.id) return;
+      if (!this.playing || m.id !== this.net.id) return;
       this.hp = m.hp;
-      this.alive = true;
-      this.ammo = this.gun.mag;
-      this.reloading = false;
-      this.sfx.play('spawn');
+      this.rise();
     };
 
     n.ammo = (m) => {
-      this.ammo = m.ammo;
-      const serverReloading = m.reloadingUntil > Date.now();
+      if (!this.playing) return;
+      const serverReloading = m.reloadIn > 0;
+      // The count in an echo is as old as the round trip. On a chaingun
+      // two or three more rounds have gone since, so taking it at its word
+      // made the number on screen climb back up in the middle of a burst.
+      if (m.ammo < this.ammo || m.ammo >= this.gun.mag) this.ammo = m.ammo;
       if (serverReloading && !this.reloading) {
-        this.startReloadAnim(m.reloadingUntil - Date.now());
+        this.startReloadAnim(m.reloadIn);
         return;
       }
       // Only clear a reload the server has actually finished. The AMMO echo
-      // for the magazine's last shot arrives with reloadingUntil still 0, and
+      // for the magazine's last shot arrives with reloadIn still 0, and
       // cancelling on that killed the reload the client had just started —
       // leaving a dead trigger until a second reload completed.
-      if (!serverReloading && m.ammo >= this.gun.mag) this.reloading = false;
+      if (!serverReloading && m.ammo >= this.gun.mag && this.reloading) {
+        this.reloading = false;
+        this.weapon.endReload();
+      }
     };
 
     // The server discarded a shot. Say why — silence here reads as a bug.
     n.nohit = (m) => {
       const why = {
-        down: 'o outro esta caido',
-        alone: 'nenhum adversario na partida',
-        spawn: 'ele acabou de voltar',
-        reloading: 'recarregando',
-        far: 'longe demais: a motosserra so pega de perto',
+        down: 'Já está no chão',
+        alone: 'Ainda não tem mais ninguém no duelo',
+        spawn: 'Acabou de voltar: espere um instante',
+        reloading: 'Recarregando',
+        far: 'Longe demais para a motosserra',
       }[m.why];
-      if (why) this.hud.toast(why, 1200);
+      if (why && this.playing) this.hud.hint(why, 1200);
     };
 
-    // A reconnect gives us a fresh server identity and a fresh life. Adopt it,
-    // or a player who dropped while dead keeps a disabled gun forever.
+    // A reconnect gives us a fresh life along with the old score. Adopt it, or
+    // a player who dropped while down stays down forever.
     n.welcome = (m) => {
+      this.countRivals();
+      this.on.room();
+      if (!this.playing) return;
       this.hp = m.you.hp;
-      this.alive = true;
-      this.deadBy = '';
-      this.canRespawnAt = 0;
       this.ammo = this.gun.mag;
       this.reloading = false;
+      this.rise();
     };
 
-    n.status = (s) => this.hud.toast(s);
+    this.tracker.onError = (e) => (this.playing ? this.hud.hint(e, 5000) : this.on.trouble(e));
 
-    this.tracker.onError = (e) => this.hud.toast(e, 5000);
-
-    const onResize = () => {
-      this.world.resize();
-    };
-    window.addEventListener('resize', onResize, { passive: true });
-    window.addEventListener('orientationchange', () => setTimeout(onResize, 250), { passive: true });
+    onView(() => this.world.resize());
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) this.world.resize();
+      this.mind();
+      if (document.hidden) {
+        // The monsters wait for somebody who has gone to look at something
+        // else. People do not.
+        if (this.mode === 'pve') this.pause();
+        return;
+      }
+      this.world.resize();
+      drawAgain();
+      this.sfx.wake();
+      if (this.playing) this.stayAwake();
     });
+    // And if it takes a finger to have the sound back, the next one will do.
+    for (const lifted of ['pointerup', 'click']) {
+      document.addEventListener(lifted, () => this.sfx.wake(), { capture: true, passive: true });
+    }
+    // What the page drew does not always survive its being away. The one part
+    // of it that says so is this canvas, and it speaks for the others and for
+    // the reader, whose model was living in the same place.
+    const { canvas } = this.world;
+    canvas.addEventListener('webglcontextlost', () => this.tracker.restart());
+    canvas.addEventListener('webglcontextrestored', drawAgain);
   }
 
   // ---------------------------------------------------------------- start
 
   /**
-   * Enter the match with what the menu chose.
+   * The camera and the sensors, which a phone only gives up to a finger.
    *
-   * The choice arrives as an argument rather than being read back out of
-   * storage: the menu is the thing that knows, and going through
-   * localStorage to ask it again would quietly lose the answer in private
-   * mode, where the write is dropped and the read returns whatever was
-   * there before.
+   * Call it from inside the tap: iOS grants motion access only when
+   * requestPermission() runs in the gesture itself, before any await. Asked
+   * once; from the second match on there is nothing left to ask.
    */
-  async start(statusEl, choice = {}) {
-    this.mode = choice.mode === 'pve' ? 'pve' : 'pvp';
-    const weapon = DOOM_WEAPONS[choice.weapon] ? choice.weapon : pickedWeapon();
-    this.gun = GUNS[weapon] || GUNS.pistol;
-    this.ammo = this.gun.mag;
+  async open() {
     this.sfx.unlock();
-
-    // iOS only grants motion access when requestPermission() is called inside
-    // the user gesture itself, before any await.
-    const gyroPending = this.look.enableGyro();
-
-    statusEl.textContent = 'abrindo a camera…';
-    const camOk = await this.feed.start();
-    if (!camOk) throw new Error(this.feed.error || 'sem camera');
-
-    const v = this.feed.el;
-    const apply = () => this.world.setVideoSize(v.videoWidth, v.videoHeight);
-    if (v.videoWidth) {
-      apply();
-    } else {
-      await new Promise((done) => {
-        v.addEventListener('loadedmetadata', () => { apply(); done(); }, { once: true });
-      });
+    const gyro = this.look.hasSensor || this.look.enableGyro();
+    if (!this.feed.active) {
+      if (!await this.feed.start()) throw new Error(this.feed.error || 'Não consegui abrir a câmera');
+      const v = this.feed.el;
+      if (!v.videoWidth) {
+        await new Promise((done) => { v.addEventListener('loadedmetadata', done, { once: true }); });
+      }
     }
-
-    statusEl.textContent = 'lendo os sensores…';
-    const gyroOk = await gyroPending;
-
-    statusEl.textContent = 'carregando a arma…';
-    await this.weapon.load(weapon).catch((e) => console.error('weapon load failed', e));
-    // Not awaited: three tiny sprites, and a shot in the first half second
-    // that draws no blood is better than a start screen that waits.
-    this.blood.load().catch((e) => console.error('blood load failed', e));
-
-    if (this.mode === 'pve') {
-      statusEl.textContent = 'acordando o que mora aqui…';
-      await this.monsters.load().catch((e) => console.error('monsters load failed', e));
-      this.monsters.onPlayerHit = (dmg, from) => this.takeHit(dmg, from);
-      this.monsters.onKill = (m) => {
-        this.kills++;
-        this.hud.killfeed(m.spec.label + ' caiu');
-      };
-    }
-
-    // The names stay the same; what comes out of them changes. Not awaited:
-    // a gunshot that arrives a beat late is better than a start screen that
-    // waits on ten files before the camera opens.
-    this.loadWeaponSfx(weapon);
-
+    this.matchCamera();
     // What the camera will actually give, asked once the track is live.
     // The number the config asks for is a wish; phones cap zoom in very
     // different places, and everything downstream — the field of view, the
-    // focal length, the readout on screen — has to use the real one.
+    // focal length, the button itself — has to use the real one.
     this.ads.zoom = this.feed.maxFactor(CONFIG.ads.zoom);
     this.ads.available = this.ads.zoom > 1.05;
+    this.hud.setZoom(this.ads.zoom);
+    this.turns = await gyro;
+    document.body.classList.toggle('no-gyro', !this.turns);
+  }
 
-    if (this.mode === 'pvp') {
-      // Only the duel needs to find a real person. Against monsters the
-      // detector would burn a phone's battery looking for somebody who is
-      // not there, and the camera is then only a backdrop.
-      statusEl.textContent = 'ligando o leitor de marcadores…';
-      this.tracker.start();
-    }
+  /** Into a match. The camera is open by now, and so is the line, if any. */
+  async play({ mode, weapon }) {
+    this.mode = mode;
+    this.gun = GUNS[weapon];
+    // Started here and collected at the bottom: the sounds of a weapon take
+    // longer than its pictures, and nothing should wait long for them.
+    const sounds = this.loadWeaponSfx(weapon);
+    const wanted = [this.weapon.load(weapon), this.blood.load()];
+    if (DOOM_WEAPONS[weapon].projectile) wanted.push(this.bolts.load());
+    if (mode === 'pve') wanted.push(this.monsters.load());
+    else wanted.push(this.curtain.load());
+    await Promise.all(wanted.map((w) => w.catch((e) => console.error(e))));
+    await Promise.race([sounds, new Promise((done) => { setTimeout(done, 700); })]);
 
-    if (this.mode === 'pvp') {
-      statusEl.textContent = 'entrando na partida…';
-      this.net.setName(choice.name || '');
-      this.net.setWeapon(weapon);
-      this.net.connect();
-    }
+    this.late = 0;
+    this.hot = false;
+    this.hp = P.maxHp;
+    this.alive = true;
+    this.ammo = this.gun.mag;
+    this.reloading = false;
+    this.wantReload = false;
+    this.nextShotAt = 0;
+    this.burst = 0;
+    this.refire = 0;
+    this.aim = null;
+    this.foe = null;
+    this.kills = 0;
+    this.crosshair.reset();
+    this.setHand(this.savedHand());
 
     // Two controls do not apply to every weapon. A chainsaw has no
     // magazine and nothing to sight down, and a button that is present but
     // inert is worse than one that is not there: it reads as broken.
-    document.body.classList.toggle('no-ammo', !!this.gun.infiniteAmmo);
-    document.body.classList.toggle('no-sights', !!DOOM_WEAPONS[weapon]?.noSights);
+    document.body.classList.toggle('no-reload', !!(this.gun.infiniteAmmo || this.gun.selfLoading));
+    document.body.classList.toggle('no-sights', !!DOOM_WEAPONS[weapon].noSights);
 
-    document.getElementById('start').hidden = true;
-    this.hud.show();
-    if (this.mode === 'pve') this.beginInvasion();
-    this.hud.setHealth(this.hp, P.maxHp);
-    this.hud.setAmmo(this.ammo, this.gun.mag, false);
+    this.hud.reset(mode);
+    this.hud.show(true);
+    this.paused = false;
+    this.playing = true;
+    this.input.rest(true);
+    this.stayAwake();
 
-    if (!gyroOk) this.hud.toast('sem giroscopio: arraste na tela para mirar', 4200);
-
-    let saved = null;
-    try {
-      saved = localStorage.getItem('ar-duel.hand');
-    } catch {
-      /* private mode */
+    if (mode === 'pve') {
+      this.tracker.stop();
+      this.beginInvasion();
+    } else {
+      this.countRivals();
+      this.tracker.afresh();
+      this.tracker.start();
+      this.mind();
+      this.net.enter(weapon);
+      this.hud.setScore(this.net.players, this.net.id);
     }
-    if (saved === 'left') {
-      this.weapon.setHand('left');
-      document.body.classList.add('lefty');
+    // How to shoot, once, and only until they have.
+    if (!this.taught) {
+      this.hud.hint(this.turns
+        ? 'Toque em qualquer lugar para atirar'
+        : 'Arraste para mirar e toque em Fogo', 8000);
     }
-
-    this.requestWakeLock();
-    this.running = true;
-    this.last = performance.now();
-    this.world.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
-  async requestWakeLock() {
+  /**
+   * Out of it, with everything put away.
+   *
+   * @returns {object} how it went, for whoever is going to say so
+   */
+  stop() {
+    const result = {
+      mode: this.mode, wave: this.wave, kills: this.kills, weapon: this.weapon.key,
+      meId: this.net.id, players: [...this.net.players.values()].filter((p) => p.playing).map((p) => ({ ...p })),
+    };
+    this.playing = false;
+    this.paused = false;
+    this.steps.stop();
+    this.input.setAiming(false);
+    this.input.rest(false);
+    this.hud.stand();
+    this.hud.show(false);
+    this.curtain.clear();
+    this.monsters.clear();
+    this.portals.clear();
+    this.gate = null;
+    this.queue.length = 0;
+    this.bolts.clear();
+    this.blood.clear();
+    this.blood.draw();
+    this.weapon.lower(this.now);
+    this.world.render();
+    if (this.mode === 'pvp') {
+      this.net.leave();
+      this.tracker.rest(true);
+    }
+    this.wakeLock?.release?.().catch(() => { /* already gone */ });
+    this.wakeLock = null;
+    return result;
+  }
+
+  /** The monsters stop for this. People do not, and are told so. */
+  pause() {
+    if (!this.playing || this.paused) return;
+    this.paused = true;
+    this.input.setAiming(false);
+    this.input.rest(false);
+    if (this.mode === 'pve') {
+      this.stoppedAt = performance.now();
+      this.steps.stop();
+    } else this.mind();
+    this.on.pause(this.mode);
+  }
+
+  resume() {
+    if (!this.paused) return;
+    if (this.mode === 'pve') {
+      this.held += performance.now() - this.stoppedAt;
+      this.steps.start();
+    }
+    this.paused = false;
+    this.input.rest(true);
+    this.mind();
+  }
+
+  /**
+   * The reader looks only while there is somebody to shoot at and a way to do
+   * it. It is what heats the phone up, and a hot phone is a slow one. With
+   * everybody else down there is nobody, until one of them gets up.
+   */
+  mind() {
+    const rivals = this.net.rivals();
+    const nobody = rivals.length > 0 && rivals.every((p) => p.alive === false);
+    this.tracker.rest(!this.playing || this.mode !== 'pvp' || !this.alive || this.paused || nobody || document.hidden);
+  }
+
+  /** Down, in the duel: the blood starts, and so does the clock. */
+  fall(by, ms) {
+    this.hp = 0;
+    this.alive = false;
+    // A shade longer than the server's own, which started counting first.
+    this.backAt = this.now + ms + 80;
+    this.mind();
+    // Drop the sights. The button is covered while down, so leaving them up
+    // would come back from it zoomed in.
+    this.input.setAiming(false);
+    this.curtain.fall(this.now, ms);
+    this.hud.fall(by);
+    this.sfx.play('die');
+    navigator.vibrate?.([60, 50, 120]);
+  }
+
+  /** And up again, where you are. */
+  rise() {
+    if (this.alive) return;
+    this.alive = true;
+    this.mind();
+    this.ammo = this.gun.mag;
+    this.reloading = false;
+    this.crosshair.reset();
+    this.curtain.lift(this.now);
+    this.hud.stand();
+    this.sfx.play('spawn');
+  }
+
+  countRivals() {
+    this.tracker.expect(this.net.rivals().length);
+  }
+
+  async stayAwake() {
     try {
       this.wakeLock = await navigator.wakeLock?.request('screen');
-      document.addEventListener('visibilitychange', async () => {
-        if (!document.hidden && !this.wakeLock) {
-          this.wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
-        }
-      });
     } catch {
-      /* not supported */
+      /* not supported, or not now */
     }
+  }
+
+  // ------------------------------------------------------------- the screens
+
+  /**
+   * What is behind the menus: the room, a weapon, and where to look.
+   *
+   * @param {string|null} weapon in hand, or null for none
+   * @param {boolean} [cross] with the crosshair over it
+   * @param {Function|null} [gate] where on the page a portal is standing
+   */
+  async behind(weapon, { cross = false, gate = null } = {}) {
+    this.scenery = { weapon, cross, gate };
+    if (weapon) await this.bring(weapon);
+    else this.weapon.lower(this.now);
+  }
+
+  /**
+   * Have a weapon here, and up if it is wanted by the time its pictures are.
+   * They take a moment, and in that moment the phone may have been turned to a
+   * screen without one, or somebody may have gone on to the screen that has.
+   */
+  async bring(weapon) {
+    if (this.weapon.asked !== weapon) await this.weapon.load(weapon).catch((e) => console.error(e));
+    if (this.playing || this.scenery.weapon !== weapon || this.weapon.key !== weapon) return;
+    if (!this.weapon.up) this.weapon.raise(this.now);
+  }
+
+  /**
+   * One shot at nothing: the menus' own click.
+   *
+   * It is heard to the end, pump, breech, shells and all, and the same every
+   * time. The noise is not left to the gun on the screen: upright the first
+   * screen has none, and the one that comes after may be putting it away or
+   * bringing it up while this is still going.
+   *
+   * @param {string} key the weapon that was chosen, here yet or not
+   */
+  blank(key) {
+    navigator.vibrate?.(14);
+    this.sfx.run(noisesOf(DOOM_WEAPONS[key]), 'click');
+    if (!this.weapon.up) return;
+    this.weapon.fire(this.now, true, true);
+    this.crosshair.kick(this.now);
   }
 
   /**
    * The sound bank for one weapon.
    *
-   * Reloaded on every swap, because DOOM gives each weapon its own report
-   * and its own handling noises, and the cues a firing sequence plays
-   * partway through belong to that weapon alone — the super shotgun's
-   * break-open, load and snap-shut have no meaning on a pistol. The names
-   * the game asks for stay the same; what comes out of them changes.
+   * DOOM gives each weapon its own report and its own handling noises. The
+   * ones every weapon has go under a fixed name, so the gun can ask for its
+   * shot without knowing which gun it is; the ones a state calls for by
+   * name — a breech opening, shells going in — keep the file's.
+   *
+   * @param {boolean} [match] and everything else a match has to say
    */
-  loadWeaponSfx(key) {
+  loadWeaponSfx(key, match = true) {
     const spec = DOOM_WEAPONS[key] || DOOM_WEAPONS.pistol;
-    return this.sfx.loadDoom({
+    const own = {
+      ...Object.fromEntries(soundsOf(spec).map((name) => [name, name])),
       shot: spec.sfx,
-      // The chainsaw's swing-and-miss. Registered under a fixed name so
-      // the weapon can ask for it without knowing which gun it is.
       ...(spec.missSfx ? { miss: spec.missSfx } : {}),
-      reload: spec.reloadSfx,
-      ...Object.fromEntries((spec.cues || []).map(([, name]) => [name, name])),
+      ...(spec.idleSfx ? { idle: spec.idleSfx } : {}),
+      ...(spec.upSfx ? { up: spec.upSfx } : {}),
+    };
+    if (!match) return this.sfx.loadDoom(own);
+    return this.sfx.loadDoom({
+      ...own,
+      ...(spec.projectile ? { burst: 'dsfirxpl' } : {}),
       hurt: 'dsplpain',
       die: 'dspldeth',
-      empty: 'dsnoway',
       hit: 'dsoof',
       head: 'dsplpain',
       kill: 'dspldeth',
@@ -396,12 +634,11 @@ class Game {
   setHand(hand) {
     const chosen = this.weapon.setHand(hand);
     document.body.classList.toggle('lefty', chosen === 'left');
-    try {
-      localStorage.setItem('ar-duel.hand', chosen);
-    } catch {
-      /* private mode */
-    }
-    this.hud.toast(chosen === 'left' ? 'arma na esquerda' : 'arma na direita', 1400);
+    keep('hand', chosen);
+  }
+
+  savedHand() {
+    return kept('hand') || this.weapon.hand;
   }
 
   /**
@@ -417,20 +654,38 @@ class Game {
 
   // ---------------------------------------------------------------- actions
 
+  /** The button. Taken as a request: the gun finishes what it is doing. */
   tryReload() {
     if (!this.alive || this.reloading || this.ammo >= this.gun.mag) return;
-    this.startReloadAnim(this.gun.reloadMs);
+    if (this.gun.infiniteAmmo || this.gun.selfLoading) return;
+    this.wantReload = true;
+  }
+
+  /**
+   * Start a reload once the last shot has played out — the one that was
+   * asked for, or the one an empty magazine asks for by itself.
+   *
+   * That second half is DOOM's. A_ReFire ends in P_CheckAmmo, which puts an
+   * empty weapon away without being told. Waiting for another pull of a
+   * trigger that cannot fire was a wasted press at the worst moment.
+   */
+  keepLoaded(now) {
+    if (this.reloading || !this.alive || now < this.nextShotAt) return;
+    const { gun } = this;
+    if (gun.infiniteAmmo || gun.selfLoading) return;
+    if (!this.wantReload && this.ammo > 0) return;
+    this.startReloadAnim(gun.reloadMs);
     this.net.sendReload();
   }
 
   startReloadAnim(ms) {
+    this.wantReload = false;
+    this.burst = 0;
     this.reloading = true;
-    this.reloadEndsAt = performance.now() + ms;
-    // The weapon owns its reload sound now: it is per weapon, and it fires
-    // at the moment the animation starts rather than on a timer that had to
-    // guess where the animation was.
-    this.weapon.startReload(ms);
-    this.hud.el.reloadBtn.style.setProperty('--reload-ms', ms + 'ms');
+    this.reloadMs = ms;
+    this.reloadEndsAt = this.last + ms;
+    // One number for both: the gun is back up on the frame it can fire.
+    this.weapon.startReload(this.last, ms);
   }
 
   /**
@@ -461,8 +716,8 @@ class Game {
     const d = this.aimDrift(t.poseAtRead);
     const hit = pickTarget(
       t.people,
-      window.innerWidth / 2 - d.dx,
-      window.innerHeight / 2 - d.dy,
+      stage.w / 2 - d.dx,
+      stage.h / 2 - d.dy,
       !!this.aim,          // already locked on? then be slower to let go
     );
     if (!hit) return null;
@@ -499,65 +754,108 @@ class Game {
     return { dx: f * Math.tan(dYaw), dy: -f * Math.tan(dPitch) };
   }
 
+  /** Focal length of what is on screen, in CSS pixels. */
+  lensPx() {
+    return stage.h / 2 / Math.tan(this.world.fovRad / 2);
+  }
+
+  /** Could this weapon do anything about something that far away? */
+  inReach(metres) {
+    return !this.gun.melee || metres <= (this.gun.rangeM || CONFIG.meleeRangeM);
+  }
+
   /**
    * A shot, resolved here because the target is not a person.
    *
-   * Same weapon table the server shoots with in a duel: the same pellets,
-   * the same spread cone against the thing's own width, the same damage
-   * roll. Only the authority moves, and it moves because there is nobody
-   * else in the room to keep honest.
+   * Each pellet is its own bullet, which is what they are in DOOM: seven
+   * calls to P_GunShot, each deviated on its own and each hitting whatever
+   * is down its own line. It used to be one test at the crosshair and a
+   * dice roll for how many pellets to count, so a shotgun fired between two
+   * imps hit neither, and one fired into a crowd hit exactly one of them.
+   *
+   * `accurate` is `!player->refire`: the first shot of a pistol and the
+   * first two of a chaingun go exactly where they are pointed, and holding
+   * the trigger down opens them up.
    */
-  shootMonster() {
-    const m = this.monsters.pick(this.world.camera);
-    if (!m) return;
-
-    const dx = m.x - this.world.camera.position.x;
-    const dz = m.z - this.world.camera.position.z;
-    const dist = Math.hypot(dx, dz);
-
-    const gun = this.gun;
+  shootMonsters(accurate) {
+    const { gun } = this;
+    const cam = this.world.camera;
     const table = gun.damage || CONFIG.doomDamage;
-    const rollOne = () => table.unit * (1 + Math.floor(Math.random() * table.steps));
+    const roll = () => table.unit * (1 + Math.floor(Math.random() * table.steps));
 
-    let hits = 1;
-    if (gun.pellets > 1) {
-      const spread = gun.spreadDeg * (this.aimed ? CONFIG.ads.spreadMul : 1);
-      const half = Math.atan2(m.spec.radius * (1.7 / 56), Math.max(0.6, dist)) * (180 / Math.PI);
-      hits = 0;
-      for (let i = 0; i < gun.pellets; i++) {
-        const dev = (Math.random() - Math.random()) * spread;
-        if (Math.abs(dev) <= half) hits++;
-      }
-      hits = Math.max(1, hits);
-    }
-    if (gun.melee && dist > (gun.rangeM || CONFIG.meleeRangeM)) {
-      this.hud.toast('longe demais: a motosserra so pega de perto', 1200);
+    const { projectile } = this.weapon.spec;
+    if (projectile) {
+      const m = this.foe;
+      this.launch(m ? this.monsters.distanceTo(m, cam) : 0, () => {
+        if (m && m.state !== 'death') this.strike(m, roll());
+      });
       return;
     }
 
-    let dmg = 0;
-    for (let i = 0; i < hits; i++) dmg += rollOne();
-    const killed = this.monsters.hurt(m, dmg);
+    if (gun.melee && this.foe && !this.inReach(this.monsters.distanceTo(this.foe, cam))) {
+      this.hud.hint('Longe demais para a motosserra', 1200);
+      return;
+    }
 
-    this.hud.hitmarker(killed ? 'kill' : '');
-    this.sfx.play(killed ? 'kill' : 'hit');
-    navigator.vibrate?.(killed ? [30, 40, 30] : 12);
-    this.spillMonsterBlood(m, hits, table);
+    const lens = this.lensPx();
+    const cone = this.aimed ? CONFIG.ads.spreadMul : 1;
+    const stray = (deg) => (deg && !accurate
+      ? lens * Math.tan(((Math.random() - Math.random()) * deg * cone * Math.PI) / 180)
+      : 0);
+
+    /** What has already gone into each of them, so the dead stop bullets. */
+    const taken = new Map();
+    for (let i = 0; i < gun.pellets; i++) {
+      const ox = stray(gun.spreadDeg);
+      const oy = stray(gun.spreadUpDeg);
+      const m = this.monsters.pick(cam, ox, oy, (o) => o.hp > (taken.get(o) || 0));
+      if (!m) continue;
+      taken.set(m, (taken.get(m) || 0) + roll());
+      this.bleed(m, ox, oy, table);
+    }
+    for (const [m, dmg] of taken) this.strike(m, dmg);
   }
 
-  /** Blood on the thing you shot, placed where it is standing on screen. */
-  spillMonsterBlood(m, hits, table) {
-    const cam = this.world.camera;
-    const chest = MON_POINT.set(m.x, 1.0, m.z).project(cam);
-    const feet = MON_FEET.set(m.x, 0, m.z).project(cam);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const x = (chest.x * 0.5 + 0.5) * w;
-    const y = (-chest.y * 0.5 + 0.5) * h;
-    const floorY = (-feet.y * 0.5 + 0.5) * h;
-    // Its height on screen, for the same scale rule the duel uses.
-    const px = Math.max(40, Math.abs(floorY - y) * 2);
-    this.blood.spawn(x, y, hits, table, px, floorY);
+  /** Damage to one of them, and everything that says it landed. */
+  strike(m, dmg) {
+    const killed = this.monsters.hurt(m, dmg);
+    this.crosshair.hit(this.last, killed ? 'kill' : '');
+    navigator.vibrate?.(killed ? [30, 40, 30] : 12);
+  }
+
+  /** Send a plasma ball down the line the crosshair is on. */
+  launch(dist, onArrive) {
+    SHOT_DIR.set(0, 0, -1).applyQuaternion(this.world.camera.quaternion);
+    this.bolts.fire({
+      at: this.last,
+      dir: SHOT_DIR,
+      speed: this.weapon.spec.projectile.unitsPerTic * UNIT_M * (1000 / TIC_MS),
+      dist,
+      onArrive,
+    });
+  }
+
+  /**
+   * P_SpawnBlood, where this bullet went in.
+   *
+   * On the thing, at the point the shot was on — it used to come out of a
+   * fixed metre off the floor, which on anything that flies was the empty
+   * air underneath it.
+   */
+  bleed(m, ox, oy, table) {
+    const on = this.monsters.onScreen(m, this.world.camera);
+    if (!on) return;
+    const within = (v, mid, half) => Math.max(mid - half, Math.min(mid + half, v));
+    const x = within(stage.w / 2 + ox, on.x, on.halfW * 0.6);
+    const y = within(stage.h / 2 + oy, on.y, on.halfH * 0.8);
+    this.blood.spawn(this.outThere(x, y, on.depth), 1, table, 0.25);
+  }
+
+  /** The place in the room that is under a point of the screen, `depth` metres in. */
+  outThere(x, y, depth, to = new Vector3()) {
+    const k = depth / this.lensPx();
+    return to.set((x - stage.w / 2) * k, (stage.h / 2 - y) * k, -depth)
+      .applyMatrix4(this.world.camera.matrixWorld);
   }
 
   // ------------------------------------------------------------ invasion
@@ -567,136 +865,134 @@ class Game {
    *
    * Nothing talks to the server here. The monsters are local and so is the
    * damage: there is no second player to disagree with, and the whole
-   * reason the duel is server-authoritative is that one of two phones
+   * reason the duel is server-authoritative is that one of the phones
    * could be lying. Alone in a room there is nobody to lie to.
    */
   beginInvasion() {
     this.wave = 0;
     this.kills = 0;
+    this.gate = null;
+    this.queue.length = 0;
     this.monsters.clear();
-    // Only surfaces that were actually measured. None means floor only.
-    this.monsters.setSurfaces([]);
-    this.nextWaveAt = performance.now() + 2500;
-    this.hud.toast('eles ja sabem que voce esta aqui', 3000);
+    this.portals.clear();
+    this.bolts.clear();
+    this.monsters.shy = !this.gun.melee;
+    this.monsters.onPlayerHit = (dmg, from) => this.takeHit(dmg, from);
+    this.monsters.onKill = () => { this.kills++; };
+    this.monsters.onThrow = () => this.duckLesson();
+    this.monsters.shots.onDodge = () => { this.dodged = true; };
+    this.steps.start();
+    this.nextWaveAt = this.now + 1800;
+    this.hud.setWave(1);
   }
 
   /**
-   * One wave, arriving in front of you.
+   * One wave: a portal, in front of you, and everything in it on its way out.
    *
-   * It used to be the full circle, evenly spread, and the comment here
-   * argued that not being able to watch all of it at once was the point.
-   * That is true of a monster that has already arrived and is walking at
-   * you, and false of the moment one appears: something that materialises
-   * at your back is never seen arriving, it is just suddenly there, and
-   * the first you know of it is losing health.
+   * In front means where the phone is pointing when it opens, and near enough
+   * to the middle that the whole of it can be seen. Something that turns up
+   * at your back is never seen arriving; it is just suddenly there, and the
+   * first you know of it is losing health.
    *
-   * So the fan is anchored to where the phone is pointing when the wave
-   * lands. It is still wider than the camera sees, so the ones at the
-   * edges have to be found by turning - the difference is that they are
-   * found in front.
+   * The minus is not a detail. `look.yaw` grows as you turn LEFT, which is
+   * three.js, and a bearing in here grows to the RIGHT, which is a compass.
    */
-  spawnWave() {
+  openWave(now) {
     this.wave++;
+    this.hud.setWave(this.wave);
+    this.monsters.haste = Math.min(1, (this.wave - 1) / (HASTY_WAVE - 1));
     const n = Math.min(9, 1 + this.wave);
     const pool = WAVE_TABLE.filter((e) => this.wave >= e.from);
     const total = pool.reduce((sum, e) => sum + e.weight, 0);
-    const face = this.look.yaw;
 
-    for (let i = 0; i < n; i++) {
+    const half = Math.atan(Math.tan(this.world.fovRad / 2) * this.world.camera.aspect);
+    const stray = Math.max(0, half - 0.19) * 0.8;
+    const bearing = -this.look.yaw + (Math.random() * 2 - 1) * stray;
+    this.gate = this.portals.open(bearing, between(GATE_M));
+
+    // A place in the fan for each, dealt out so that one going left is
+    // followed by one going right.
+    const places = Array.from({ length: n }, (_, i) => ((i + 0.5) / n - 0.5) * 2 * FAN);
+    this.queue = Array.from({ length: n }, (_, i) => {
       let r = Math.random() * total;
       const entry = pool.find((e) => (r -= e.weight) < 0) || pool[0];
-      // Cell centres rather than endpoints: spread endpoint to endpoint,
-      // a wave of two puts one on each shoulder and nothing in front.
-      const t = (i + 0.5) / n;
-      const bearing = face + (t - 0.5) * 2 * FRONT_ARC
-        + (Math.random() - 0.5) * 0.22;
-      // Room scale, not map scale. The first version spawned them between
-      // six and ten metres, and ten metres in a living room is through a
-      // wall — that one arrives as a speck and reads as detached from the
-      // place, while its neighbour at six looks the right size. Same
-      // perspective maths either way; what was wrong was the distance.
-      const [near, far] = entry.dist;
-      this.monsters.spawn(entry.kind, bearing, near + Math.random() * (far - near));
-    }
-    this.hud.toast('ONDA ' + this.wave, 1800);
+      const place = i & 1 ? places.pop() : places.shift();
+      return { kind: entry.kind, bearing: bearing + place };
+    });
+    this.nextOut = now;
+    this.shutAt = Infinity;
   }
 
-  updateInvasion(nowMs, dt) {
+  updateInvasion(now, dt) {
     // The player does not move: they are standing in a room holding a
     // phone, so the origin of the world is where they are.
+    this.portals.update(dt);
     this.monsters.update(dt, { x: 0, z: 0 });
     if (!this.alive) return;
-    if (this.monsters.aliveCount === 0 && nowMs >= this.nextWaveAt) {
-      this.spawnWave();
-      this.nextWaveAt = nowMs + 99999;
-    } else if (this.monsters.aliveCount > 0) {
-      this.nextWaveAt = nowMs + 3000;
+
+    const { gate, queue } = this;
+    if (gate && queue.length && now >= this.nextOut && this.portals.ready(gate)) {
+      const next = queue.shift();
+      this.monsters.emerge(next.kind, gate, next.bearing);
+      this.nextOut = now + between(OUT_MS);
+      if (!queue.length) this.shutAt = now + SHUT_MS;
     }
+    if (gate && now >= this.shutAt) {
+      this.portals.close(gate);
+      this.gate = null;
+    }
+    if (queue.length || this.monsters.aliveCount) this.nextWaveAt = now + 2600;
+    else if (now >= this.nextWaveAt) this.openWave(now);
+  }
+
+  /**
+   * How to get out of the way, the first time there is something to get out of
+   * the way of. Nobody expects a game on a phone to know that they moved. Not
+   * said again to somebody who has already done it, nor by a phone that would
+   * not notice.
+   */
+  duckLesson() {
+    if (this.dodged || this.warned || !this.steps.works) return;
+    this.warned = true;
+    this.hud.hint('Desvie: dê um passo para o lado', 3600);
+  }
+
+  /** What being hit looks, sounds and feels like, whoever did it. */
+  stung(bearing, dmg) {
+    this.hud.tookDamage(dmg);
+    if (bearing !== undefined) this.crosshair.hurt(this.last, bearing);
+    this.sfx.play('hurt');
+    navigator.vibrate?.(45);
   }
 
   /** Something out there landed one. */
   takeHit(dmg, from) {
     if (!this.alive) return;
     this.hp = Math.max(0, this.hp - dmg);
-    this.hud.setHealth(this.hp, P.maxHp);
-    // Which way it came from, so the arc on the HUD points at it. The
-    // monster's bearing is its angle in the world; the arc wants it
-    // relative to where you are facing.
-    const bearing = from
-      ? shortestAngle(this.look.yaw, Math.atan2(from.x, -from.z))
-      : undefined;
-    this.hud.tookDamage(bearing, dmg);
-    this.sfx.play('hurt');
-    navigator.vibrate?.(45);
-    if (this.hp <= 0) {
-      this.alive = false;
-      this.deadBy = 'invasao';
-      this.canRespawnAt = Date.now() + P.respawnLockMs;
-      this.input.setAiming(false);
-      this.sfx.play('die');
-      navigator.vibrate?.([60, 50, 120]);
-    }
-  }
-
-  /** Stand back up, and start the wave over. */
-  reviveFromInvasion() {
-    this.hp = P.maxHp;
-    this.alive = true;
-    this.ammo = this.gun.mag;
-    this.reloading = false;
-    this.hud.setHealth(this.hp, P.maxHp);
-    this.hud.setAmmo(this.ammo, this.gun.mag, false);
-    this.hud.setDead(false);
-    this.monsters.clear();
-    this.wave = Math.max(0, this.wave - 1);
-    this.nextWaveAt = performance.now() + 2000;
-    this.sfx.play('spawn');
+    // Which way it came from. The monster's bearing is its angle in the
+    // world; the mark wants it relative to where you are facing.
+    this.stung(from ? shortestAngle(-this.look.yaw, Math.atan2(from.x, -from.z)) : undefined, dmg);
+    if (this.hp > 0) return;
+    this.alive = false;
+    this.input.setAiming(false);
+    this.sfx.play('die');
+    navigator.vibrate?.([60, 50, 120]);
+    this.overAt = this.now + 1100;
   }
 
   /**
-   * P_SpawnBlood, at the point on screen where the shot landed.
+   * P_SpawnBlood, where the shot went in.
    *
-   * It goes where the crosshair is, because that is where the hit test said
-   * the body was — the same point the server was told about. The target's
-   * height on screen sets the scale, so somebody across the room bleeds
-   * small and somebody at arm's length bleeds big, with no distance term
-   * involved.
+   * Which is where the crosshair was when it left, and not where it has got
+   * to by the time the server has had its say: `tryFire` marked the place.
    *
    * Only the shooter sees it. DOOM draws blood on the thing you shot, and
    * the thing you shot is in somebody else's camera, not yours.
    */
   spillBlood(m) {
-    const body = this.aim?.box;
-    const px = body ? bodyHeight(body) : window.innerHeight * 0.35;
-    // Their feet, which is the floor the blood lands on.
-    const floorY = body ? body.box.y + body.box.h : window.innerHeight;
-    const n = Math.max(1, m.n || 1);
     // The weapon's damage table, not the number the server sent. Each puff
     // rolls its own, the way DOOM spawns one per bullet — see blood.js.
-    this.blood.spawn(
-      window.innerWidth / 2, window.innerHeight / 2,
-      n, this.gun.damage || CONFIG.doomDamage, px, floorY,
-    );
+    this.blood.spawn(this.wound, Math.max(1, m.n || 1), this.gun.damage || CONFIG.doomDamage);
   }
 
   /**
@@ -750,7 +1046,6 @@ class Game {
       }
     }
     this.weapon.setAds(this.ads.t);
-    this.hud.setAdsAmount(this.ads.t, this.zoomNow);
   }
 
   /** True once the sights are up enough to count as aimed. */
@@ -781,19 +1076,69 @@ class Game {
     return (long / (2 * Math.tan(half))) * this.tracker.scale * this.zoomNow;
   }
 
-  tryFire(now) {
-    if (!this.alive || this.reloading) return;
-    if (now < this.nextShotAt) return;
+  /** The page's pixels in the gun's, and a little more on a big screen. */
+  get dot() {
+    return this.weapon.dpr * Math.max(1, Math.min(view.w, view.h) / 480);
+  }
 
-    if (!this.gun.infiniteAmmo && this.ammo <= 0) {
-      this.sfx.play('empty');
-      this.nextShotAt = now + 260;
-      this.tryReload();
+  drawCrosshair(now) {
+    const { gun, weapon } = this;
+    const spread = this.playing && gun.pellets > 1
+      ? gun.spreadDeg * HALF_OF_SPREAD * (this.aimed ? CONFIG.ads.spreadMul : 1)
+      : 0;
+    this.crosshair.draw(weapon.ctx, {
+      now,
+      u: this.dot,
+      cone: this.lensPx() * weapon.dpr * Math.tan((spread * Math.PI) / 180),
+      ready: weapon.up,
+      loading: this.loading(now),
+      mid: weapon.mid,
+    });
+  }
+
+  /** How far through loading the weapon is, 0 to 1; 1 when it is not. */
+  loading(now) {
+    if (!this.playing) return 1;
+    const { gun } = this;
+    let left = 0;
+    if (this.reloading) left = (this.reloadEndsAt - now) / this.reloadMs;
+    // The super shotgun loads inside its own shot.
+    else if (gun.selfLoading) left = (this.nextShotAt - now) / (gun.fireTics * TIC_MS);
+    return 1 - Math.max(0, Math.min(1, left));
+  }
+
+  tryFire(now) {
+    const { gun } = this;
+    if (!this.alive || this.reloading || !this.weapon.up) return;
+    if (now < this.nextShotAt) return;
+    const cost = gun.perShot || 1;
+    if (!gun.infiniteAmmo && this.ammo < cost) {
+      this.burst = 0;      // keepLoaded picks it up from here
       return;
     }
 
-    this.nextShotAt = now + this.gun.fireTics * TIC_MS;
-    if (!this.gun.infiniteAmmo) this.ammo--;
+    // Came due since the last frame means the trigger never came up, and the
+    // shot is timed from when it was DUE, not from when a frame noticed. A
+    // screen redraws every sixteen milliseconds and the chaingun is owed one
+    // every 114.3, so counting from the frame loses a little on every round
+    // — and a lot on a phone that is struggling, which would quietly turn a
+    // slow frame rate into a slow gun.
+    const held = this.nextShotAt > this.before;
+    const at = held ? this.nextShotAt : now;
+    this.nextShotAt = at + gun.fireTics * TIC_MS;
+    this.input.fired();
+    if (!this.taught) {
+      this.taught = true;
+      this.hud.hint('');
+    }
+
+    if (this.burst > 0) {
+      this.burst--;
+    } else {
+      this.burst = shotsPerPull(this.weapon.spec) - 1;
+      this.refire = held ? this.refire + 1 : 0;
+    }
+    if (!gun.infiniteAmmo) this.ammo -= cost;
 
     // What the camera had under the crosshair when the trigger went down.
     // Refreshed by the frame loop just above this call, and held for a
@@ -808,32 +1153,75 @@ class Game {
     // reaching the server.
     const aim = this.aim;
 
-    // Whether anything was under the crosshair goes to the weapon too, not
-    // only to the server: A_Saw plays a different sound when the chainsaw
-    // bites air, and that difference is most of what swinging one feels
-    // like.
-    this.weapon.fire(!!aim);
-    this.hud.crosshairKick();
+    // The gun is told whether there is anything there to bite, because A_Saw
+    // makes one noise in the air and another in somebody.
+    this.weapon.fire(at, this.crosshair.locked);
+    this.crosshair.kick(now);
     navigator.vibrate?.(14);
 
     if (this.mode === 'pve') {
-      this.shootMonster();
+      this.shootMonsters(gun.firstShotAccurate && this.refire === 0);
       return;
     }
 
+    if (aim) this.outThere(stage.w / 2, stage.h / 2, aim.distance || SOMEBODY_M, this.wound);
+    else this.tracker.doubt();
+    if (this.weapon.spec.projectile) this.launch(aim ? aim.distance : 0);
     // The server decides whether this claim costs anybody health.
-    this.net.sendFire(!!aim, aim ? aim.zone : 'body', aim ? aim.distance : 0, this.aimed);
+    this.net.sendFire(!!aim, aim ? aim.zone : 'body', aim ? aim.distance : 0, this.aimed, aim?.box.turned);
   }
 
   // ---------------------------------------------------------------- frame
 
-  frame(nowMs) {
-    const dt = Math.min(0.05, (nowMs - this.last) / 1000) || 0.016;
+  /**
+   * Put the monsters behind the same lens the room is arriving by.
+   *
+   * Asked on every frame, because the camera turns too: later than the phone
+   * does, and without a word to anybody. An iPhone's page is already lying
+   * down while the picture in it is still 1080x1920, and a match that kept the
+   * shape it began with was wrong from the first turn to the end.
+   */
+  matchCamera() {
+    const { videoWidth: w, videoHeight: h } = this.feed.el;
+    const had = this.world.videoSize;
+    if (w > 0 && h > 0 && (w !== had.w || h !== had.h)) {
+      this.world.setVideoSize(w, h);
+      this.feed.sharpen();
+    }
+  }
+
+  frame(t) {
+    // Stopped: what is on the screen is what was there when it stopped.
+    if (this.paused && this.mode === 'pve') return;
+    const nowMs = t - this.held;
+    const dt = Math.max(0.001, Math.min(0.05, (nowMs - this.last) / 1000)) || 0.016;
+    this.before = this.last;
     this.last = nowMs;
 
+    this.matchCamera();
+    if (this.playing) this.matchFrame(nowMs, dt);
+    else this.idle(nowMs);
+  }
+
+  /** Between matches there is only what stands behind the screens. */
+  idle(now) {
+    this.onIdle?.(now);
+    const gate = this.scenery.gate?.();
+    // The page's pixels in the stage's, whose bottom is the same as the view's.
+    this.room.draw(gate && { ...gate, x: gate.x - view.x, y: gate.y - view.y + stage.h - view.h });
+    this.weapon.update(now);
+    if (this.scenery.cross) this.drawCrosshair(now);
+    this.weapon.show();
+  }
+
+  /** One frame of a match. */
+  matchFrame(nowMs, dt) {
     this.look.update();
     const cam = this.world.camera;
     cam.quaternion.copy(this.look.quaternion);
+    // Now, and not when the scene is drawn at the end: everything below asks
+    // what is under the crosshair, and was getting last frame's answer.
+    cam.updateMatrixWorld();
 
     const yaw = this.look.yaw;
     const pitch = Math.asin(Math.max(-1, Math.min(1,
@@ -863,8 +1251,8 @@ class Game {
       const d = this.aimDrift(this.aim.pose);
       const still = resolveHit(
         this.aim.box,
-        window.innerWidth / 2 - d.dx,
-        window.innerHeight / 2 - d.dy,
+        stage.w / 2 - d.dx,
+        stage.h / 2 - d.dy,
         true,
       );
       if (!still || nowMs - this.aimAt > V.aimGraceMs) {
@@ -875,28 +1263,51 @@ class Game {
       }
     }
 
-    if (this.input.wantsToFire()) this.tryFire(nowMs);
+    this.foe = this.mode === 'pve' && this.alive ? this.monsters.pick(cam) : null;
+    this.crosshair.locked = this.foe
+      ? this.inReach(this.monsters.distanceTo(this.foe, cam))
+      : !!this.aim && this.inReach(this.aim.distance);
+
+    // The weapon comes up when you do, and goes down when you go down.
+    if (!this.alive) this.weapon.lower(nowMs);
+    else if (this.weapon.mode === 'down') this.weapon.raise(nowMs);
+
     if (this.reloading && nowMs >= this.reloadEndsAt) {
       this.reloading = false;
       this.ammo = this.gun.mag;
     }
+    if (this.input.wantsToFire(nowMs + this.held) || this.burst > 0) this.tryFire(nowMs);
+    this.keepLoaded(nowMs);
 
-    this.weapon.visible = this.alive;
     if (this.mode === 'pve') this.updateInvasion(nowMs, dt);
     this.updateAds(dt);
     this.blood.update(dt);
     this.blood.draw();
-    this.weapon.update(dt, this.turnYaw, this.turnPitch, 0);
+    this.bolts.update(nowMs);
+    this.weapon.update(nowMs, {
+      trigger: this.input.firing && !this.reloading
+        && (this.gun.infiniteAmmo || this.ammo >= (this.gun.perShot || 1)),
+      turn: this.turnYaw,
+    });
+    if (this.alive) this.drawCrosshair(nowMs);
+    this.weapon.show();
     this.hud.drainDamage(dt);
+    this.curtain.update(nowMs);
+    if (!this.alive && this.mode === 'pvp') this.hud.countDown(this.backAt - nowMs);
 
     if (nowMs - this.lastHeadingAt >= 1000 / CONFIG.net.inputHz) {
       this.lastHeadingAt = nowMs;
-      if (typeof this.look.heading === 'number') this.net.sendHeading(this.look.heading);
+      if (this.mode === 'pvp') {
+        this.mind();
+        if (typeof this.look.heading === 'number') this.net.sendHeading(this.look.heading);
+        this.hud.setScore(this.net.players, this.net.id);
+      }
     }
 
-    this.hud.setHealth(this.hp, P.maxHp);
-    this.hud.setAmmo(this.ammo, this.gun.mag, this.reloading);
-    this.hud.onTarget(!!this.aim);
+    this.hud.setLife(this.hp, P.maxHp);
+    if (!this.gun.infiniteAmmo && !this.gun.selfLoading) {
+      this.hud.setShots(this.ammo, this.gun.mag, this.loading(nowMs));
+    }
     this.hud.updateTargets(
       this.tracker,
       this.aim,
@@ -904,20 +1315,33 @@ class Game {
       this.aimDrift(this.tracker.poseAtRead),
     );
     this.hud.updateDiag(this.tracker, this.aim, this.turnedAwayDeg ?? null);
-    this.hud.setDead(!this.alive, this.deadBy, Date.now() >= this.canRespawnAt);
-    this.hud.setScoreboard(this.net.players, this.net.id);
+    this.keepUp(nowMs);
 
-    this.frames++;
-    if (nowMs - this.fpsAt >= 500) {
-      this.fps = Math.round((this.frames * 1000) / (nowMs - this.fpsAt));
-      this.frames = 0;
-      this.fpsAt = nowMs;
-      this.hud.setStats(this.net.rtt, this.fps, this.tracker.rate);
+    // Against people there is nothing in this layer: they are really there.
+    if (this.mode === 'pve') {
+      const calm = Math.hypot(this.turnYaw, this.turnPitch) < CALM_TURN && !this.monsters.coming;
+      this.world.render(nowMs, calm || this.hot);
     }
+    if (!this.alive && this.mode === 'pve' && nowMs >= this.overAt) this.on.over(this.stop());
+  }
 
-    // Cheap: the sampler itself is rate-limited, this only copies colours.
-    this.world.relight(this.tracker.ambient);
-    this.world.render();
+  /** Is this phone keeping up? Asked twice a second. */
+  keepUp(now) {
+    this.frames++;
+    if (now - this.fpsAt < 500) return;
+    this.fps = Math.round((this.frames * 1000) / (now - this.fpsAt));
+    this.frames = 0;
+    this.fpsAt = now;
+    // Once is enough: it does not cool down in the middle of a match.
+    this.late = this.fps < HOT_FPS ? this.late + 1 : 0;
+    if (this.late >= HOT_COUNTS) this.hot = true;
+    const duel = this.mode === 'pvp';
+    this.hud.setLink({
+      online: !duel || this.net.online,
+      ping: duel ? this.net.rtt : 0,
+      fps: this.fps,
+      scan: duel ? (this.tracker.running ? this.tracker.pace : -1) : null,
+    });
   }
 }
 
@@ -933,12 +1357,7 @@ export function pickedWeapon() {
   const asked = new URLSearchParams(location.search).get('gun');
   if (DOOM_WEAPONS[asked]) return asked;
 
-  let saved = null;
-  try {
-    saved = localStorage.getItem('ar-duel.gun');
-  } catch {
-    /* private mode */
-  }
+  const saved = kept('gun');
   return DOOM_WEAPONS[saved] ? saved : DOOM_DEFAULT;
 }
 
@@ -953,45 +1372,5 @@ function shortestAngle(from, to) {
 
 const game = new Game();
 window.game = game;
-
-const startStatus = document.getElementById('start-status');
-
-let savedName = '';
-try {
-  savedName = localStorage.getItem('ar-duel.name') || '';
-} catch {
-  /* private mode */
-}
-
-buildMenu({
-  initialWeapon: pickedWeapon(),
-  initialName: savedName,
-  onStart: async ({ name, weapon, mode }) => {
-    const btn = document.getElementById('btn-start');
-    btn.disabled = true;
-    try {
-      localStorage.setItem('ar-duel.name', name);
-    } catch {
-      /* private mode: the name holds for this round only */
-    }
-    try {
-      await game.start(startStatus, { name, weapon, mode });
-    } catch (err) {
-      console.error(err);
-      startStatus.textContent = 'falhou: ' + (err?.message || err);
-      startStatus.classList.add('error');
-      btn.disabled = false;
-    }
-  },
-}).catch((err) => {
-  // The menu cannot be drawn without the font. Say so in plain text rather
-  // than leaving a screen of empty buttons that look like a broken page.
-  console.error(err);
-  startStatus.textContent = 'o menu nao carregou: ' + (err?.message || err);
-  startStatus.classList.add('error');
-});
-
-if (!window.isSecureContext) {
-  startStatus.textContent = 'abra por HTTPS: a camera e os sensores so funcionam em conexao segura.';
-  startStatus.classList.add('error');
-}
+game.flow = new Flow(game, pickedWeapon());
+game.flow.start();

@@ -21,34 +21,56 @@
 // One puff per projectile, which is why the server reports how many landed
 // rather than only their sum: a shotgun that connects with six pellets has
 // to look like six.
+//
+// It is out in the room and not on the glass. A puff is a place in metres,
+// found on the screen again every frame the way a monster is: it falls to the
+// floor under it, it is as big as it is near, and it stays where somebody was
+// hit while the phone goes on turning. It used to be a pair of pixels, and
+// went along with the crosshair.
+
+import { Vector3 } from 'three';
+import { PIXEL_ASPECT, UNIT_M } from './arsenal.js';
+import { PRINT, picture, printed } from './ink.js';
+import { stage } from './view.js';
 
 const TIC = 1 / 35;
 
-/** S_BLOOD1, S_BLOOD2, S_BLOOD3 — eight tics each. */
+/** S_BLOOD1, S_BLOOD2, S_BLOOD3 — eight tics each, and then S_NULL. */
 const CHAIN = ['bludc0', 'bludb0', 'bluda0'];
 const FRAME_TICS = 8;
 
 /**
- * DOOM's player is 56 map units tall, and the blood sprites are sized
- * against that. Scaling by the target's height on screen is what keeps a
- * hit on somebody across the room small and a hit at arm's length big,
- * without a distance term anywhere.
+ * The kick upward it starts with and the gravity that takes it back: two
+ * units a tic and one a tic every tic, in metres and seconds. That is about
+ * 3.7 g, and blood really does plummet in DOOM. It lands, and sits there for
+ * whatever is left of its three pictures.
  */
-const DOOM_BODY_UNITS = 56;
+const RISE = 2 * 35 * UNIT_M;
+const GRAVITY = 35 * 35 * UNIT_M;
 
-/** A_SpawnBlood's upward kick, and the gravity that takes it back. */
-const RISE_UNITS_PER_TIC = 2;
-const GRAVITY_UNITS_PER_TIC2 = 1;
+/** Half as wide as a chest, in metres: how far apart pellets can land. */
+const CHEST_M = 10 * UNIT_M;
+
+/** Nearer the lens than this there is nothing to look at but red. */
+const NEAREST_M = 0.3;
 
 export class Blood {
-  constructor(canvas) {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {object} world the 3D scene, for the camera that stands in it
+   */
+  constructor(canvas, world) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    this.world = world;
     this.images = new Map();
     this.offsets = new Map();
     this.drops = [];
     this.ready = false;
-    this.unit = 1;
+    /** How many more frames the canvas has to be wiped for. */
+    this.wet = 0;
+    canvas.style.visibility = 'hidden';
+    this._at = new Vector3();
   }
 
   async load() {
@@ -56,10 +78,8 @@ export class Blood {
     const meta = await fetch('./assets/doom/offsets.json').then((r) => r.json());
     for (const name of CHAIN) {
       if (meta[name]) this.offsets.set(name, meta[name]);
-      const img = new Image();
-      img.src = `./assets/doom/${name}.png`;
-      await img.decode().catch(() => { /* a missing frame draws as nothing */ });
-      this.images.set(name, img);
+      const img = await picture(`./assets/doom/${name}.png`);
+      if (img.width) this.images.set(name, printed(img, PRINT.blood));
     }
     this.ready = true;
     this.resize();
@@ -68,28 +88,26 @@ export class Blood {
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.round(window.innerWidth * dpr);
-    const h = Math.round(window.innerHeight * dpr);
+    const w = Math.round(stage.w * dpr);
+    const h = Math.round(stage.h * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    this.dpr = dpr;
   }
 
   /**
-   * Spill blood at a point on screen.
+   * Spill blood at a place in the room.
    *
-   * @param {number} x        CSS pixels
-   * @param {number} y        CSS pixels
+   * @param {Vector3} at      where, in metres; see Game.outThere
    * @param {number} count    projectiles that landed — one puff each
    * @param {{unit:number,steps:number}} table  the weapon's damage roll
-   * @param {number} bodyPx   the target's height on screen, for scale
-   * @param {number} floorY   where the target's feet are, in CSS pixels
+   * @param {number} [scatter] how far puffs land from the point given. All
+   *   the way when the caller only knows how many hit, and next to nothing
+   *   when it knows where each one did.
    */
-  spawn(x, y, count, table, bodyPx, floorY) {
+  spawn(at, count, table, scatter = 1) {
     if (!this.ready) return;
-    const dpr = this.dpr || 1;
     // DOOM calls P_SpawnBlood once per bullet, with THAT bullet's damage,
     // so a shotgun blast is a mix of frames — some pellets grazed, some
     // bit. The server reports the sum, and dividing it back out gave seven
@@ -101,81 +119,85 @@ export class Blood {
     // which of three pictures to draw.
     const d = table || { unit: 5, steps: 3 };
     const rollOne = () => d.unit * (1 + Math.floor(Math.random() * d.steps));
-    const scale = Math.max(0.6, (bodyPx * dpr) / DOOM_BODY_UNITS);
-    // DOOM's floor check, which is the piece that makes the fall look
-    // right: `if (mo->z <= mo->floorz) { mo->z = mo->floorz; momz = 0; }`.
-    // DOOM's gravity is about 3.7g and blood really does plummet — but it
-    // lands, and then sits there for the rest of its eight-tic frame.
-    // Without a floor it fell two and a half thousand pixels in two thirds
-    // of a second and left the screen before the second frame.
-    //
-    // The target's feet are the floor. If there is no body to read, a body
-    // height below the impact is close enough and still bounded.
-    const ground = (floorY !== undefined ? floorY : y + bodyPx) * dpr;
+    // Sideways as the camera sees it, which is across whoever it is facing.
+    const [rx, , rz] = this.world.camera.matrixWorld.elements;
 
     for (let i = 0; i < Math.max(1, Math.min(count, 24)); i++) {
       // 13 and up starts at the first frame, 9 to 12 at the second, below 9
       // at the last — DOOM's thresholds, untouched. A bullet rolls 5, 10 or
       // 15, which puts one value in each band.
       const hit = rollOne();
-      const start = hit >= 13 ? 0 : hit >= 9 ? 1 : 2;
       // Pellets arrive on their own trajectories, so they land apart. DOOM
       // gets that for free because each one is traced separately; here the
       // server reports a count, and the spread has to be put back.
-      const spread = bodyPx * dpr * 0.18;
+      const side = (Math.random() - Math.random()) * CHEST_M * scatter;
       this.drops.push({
-        x: x * dpr + (Math.random() - Math.random()) * spread,
-        y: y * dpr + (Math.random() - Math.random()) * spread * 0.7,
-        // th->momz = FRACUNIT*2, in units per tic, converted to per second.
-        vy: -RISE_UNITS_PER_TIC * 35 * scale,
-        scale,
-        ground,
-        frame: start,
+        x: at.x + rx * side,
+        y: Math.max(0, at.y + (Math.random() - Math.random()) * CHEST_M * 0.7 * scatter),
+        z: at.z + rz * side,
+        vy: RISE,
+        frame: hit >= 13 ? 0 : hit >= 9 ? 1 : 2,
         // th->tics -= P_Random()&3 — the first frame is cut by up to three
         // tics, so a burst of blood does not animate in lockstep.
-        t: (Math.random() * 3 | 0) * TIC,
+        t: (Math.random() * 4 | 0) * TIC,
       });
     }
   }
 
   update(dt) {
     if (!this.drops.length) return;
-    const g = GRAVITY_UNITS_PER_TIC2 * 35 * 35;
     for (const d of this.drops) {
       d.t += dt;
       while (d.t >= FRAME_TICS * TIC) {
         d.t -= FRAME_TICS * TIC;
         d.frame++;
       }
-      if (d.y < d.ground) {
-        d.vy += g * d.scale * dt;
-        d.y += d.vy * dt;
-        if (d.y >= d.ground) { d.y = d.ground; d.vy = 0; }
-      }
+      if (!d.y && !d.vy) continue;
+      d.vy -= GRAVITY * dt;
+      d.y += d.vy * dt;
+      // P_ZMovement: `if (mo->z <= mo->floorz) { mo->momz = 0; mo->z = mo->floorz; }`
+      if (d.y <= 0) { d.y = 0; d.vy = 0; }
     }
     this.drops = this.drops.filter((d) => d.frame < CHAIN.length);
   }
 
   draw() {
-    const ctx = this.ctx;
+    // Nothing to draw and nothing left over: the canvas is wiped, and then it
+    // is gone, and a phone has one layer the size of the screen less to put
+    // together.
+    const was = this.wet;
+    if (this.drops.length) this.wet = 3;
+    else if (this.wet) this.wet--;
+    else return;
+    if (!was !== !this.wet) this.canvas.style.visibility = this.wet ? '' : 'hidden';
+
+    const { ctx } = this;
     const { width: w, height: h } = this.canvas;
-    // Cleared every frame whether or not anything is alive, so the last
-    // puff does not stay burned onto the canvas after it expires.
     ctx.clearRect(0, 0, w, h);
     if (!this.ready || !this.drops.length) return;
 
+    const { camera } = this.world;
+    const lens = (h / 2) * camera.projectionMatrix.elements[5];
     ctx.imageSmoothingEnabled = false;
     for (const d of this.drops) {
       const name = CHAIN[d.frame];
       const img = this.images.get(name);
       const off = this.offsets.get(name);
-      if (!img || !img.width || !off) continue;
+      if (!img || !off) continue;
+      const eye = this._at.set(d.x, d.y, d.z).applyMatrix4(camera.matrixWorldInverse);
+      const depth = -eye.z;
+      if (depth < NEAREST_M) continue;
       // A DOOM sprite hangs off its own offsets: leftoffset is the distance
       // from the left edge to the thing's centre, topoffset from the top to
       // its base. Same rule the weapon uses, same reason.
-      const dw = img.width * d.scale;
-      const dh = img.height * d.scale;
-      ctx.drawImage(img, d.x - off.left * d.scale, d.y - off.top * d.scale, dw, dh);
+      const line = Math.max(0.6, (UNIT_M * lens) / depth);
+      const across = line / PIXEL_ASPECT;
+      ctx.drawImage(
+        img,
+        w / 2 + (eye.x / depth) * lens - (off.left + img.pad) * across,
+        h / 2 - (eye.y / depth) * lens - (off.top + img.pad) * line,
+        img.width * across, img.height * line,
+      );
     }
   }
 

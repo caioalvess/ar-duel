@@ -4,9 +4,14 @@ export const CONFIG = {
 
   player: {
     maxHp: 100,
-    // You come back by pressing a button, where you are. This is only the
-    // shortest time the button stays locked, so death still lands.
-    respawnLockMs: 1200,
+    // Down for this long, while the blood runs down your screen. Then it
+    // waits: you come back when you touch the glass, not when the clock runs
+    // out, so nobody is stood up again while they are looking at the floor.
+    respawnMs: 5000,
+    // Nobody can shoot you for a moment after that.
+    graceMs: 2000,
+    // Lose the line in the middle of a match and your score waits this long.
+    keepMs: 120000,
     maxPlayers: 8,
   },
 
@@ -21,10 +26,18 @@ export const CONFIG = {
   /**
    * The arsenal, with DOOM's own numbers.
    *
-   * `fireTics` is the length of the firing state sequence from info.c, and
-   * it is what sets the cadence — DOOM had no separate cooldown, a weapon
-   * was simply busy until its animation finished. A tic is 1/35 s, so the
-   * pistol's nineteen tics are 543 ms and the chaingun's four are 114.
+   * `fireTics` is the cadence with the trigger held, out of the state
+   * tables in info.c — DOOM had no separate cooldown, a weapon was simply
+   * busy until its animation let it go. A tic is 1/35 s, so the pistol's
+   * fourteen tics are 400 ms and the chaingun's four are 114.
+   *
+   * It is NOT the length of the whole table, which is what stood here
+   * before: A_ReFire runs on entering its state, so with the trigger down
+   * the frames after it never play. Adding them up made the pistol, the
+   * shotgun and the super shotgun a quarter to a sixth slower than DOOM's.
+   * These come out at 150, 56.8, 41.2, 525, 700 and 525 rounds a minute.
+   * `npm run check` recomputes them from client/src/arsenal.js and fails if
+   * the two ever disagree.
    *
    * `pellets` and `spreadDeg` come from p_pspr.c. A_FireShotgun fires seven
    * bullets through P_GunShot, which deviates by (P_Random()-P_Random())<<18
@@ -39,11 +52,20 @@ export const CONFIG = {
    *
    * `mag` and `reloadMs` are this game's, not DOOM's: DOOM has no magazine
    * and no reload. They are sized by how long a weapon should carry a fight.
+   *
+   * The super shotgun is the exception, because DOOM did give that one a
+   * reload: it is drawn into the firing table, after every shot. So both
+   * barrels go at once, as they always did (`perShot`), and it puts its own
+   * two shells back (`selfLoading`) inside the 51 tics. Giving it a second,
+   * separate reload on top made it load the gun twice.
    */
   weapons: {
-    pistol:   { fireTics: 19, mag: 12, reloadMs: 900,  pellets: 1,  spreadDeg: 5.6,  firstShotAccurate: true },
-    shotgun:  { fireTics: 44, mag: 8,  reloadMs: 1300, pellets: 7,  spreadDeg: 5.6,  firstShotAccurate: false },
-    ssg:      { fireTics: 62, mag: 2,  reloadMs: 1600, pellets: 20, spreadDeg: 11.2, firstShotAccurate: false },
+    pistol:   { fireTics: 14, mag: 12, reloadMs: 900,  pellets: 1,  spreadDeg: 5.6,  firstShotAccurate: true },
+    shotgun:  { fireTics: 37, mag: 8,  reloadMs: 1300, pellets: 7,  spreadDeg: 5.6,  firstShotAccurate: false },
+    // The only one that also spreads up and down: A_FireShotgun2 adds
+    // `(P_Random()-P_Random())<<5` to the slope, which is 7.1 degrees.
+    ssg:      { fireTics: 51, mag: 2,  reloadMs: 0,    pellets: 20, spreadDeg: 11.2, firstShotAccurate: false,
+                spreadUpDeg: 7.1, perShot: 2, selfLoading: true },
     chaingun: { fireTics: 4,  mag: 50, reloadMs: 1500, pellets: 1,  spreadDeg: 5.6,  firstShotAccurate: true },
 
     // S_PLASMA1 is 3 tics and A_ReFire cuts the 20-tic frame after it short
@@ -141,7 +163,36 @@ export const CONFIG = {
     // The model's own input size. The frame is letterboxed to this before it
     // leaves the page, so nothing is cropped away and the transfer stays small.
     inputPx: 320,
-    minIntervalMs: 40,          // ceiling on detection rate
+    // Ceiling on the detection rate. It was twenty-two a second, and that is
+    // what heats a phone up: after three minutes of duel an iPhone dropped
+    // from sixty pictures a second to forty-five, and later to twenty. Between
+    // one reading and the next the gyroscope carries the aim, so fifteen feel
+    // the same.
+    minIntervalMs: 60,
+    // With nobody in the picture for a while, half as often. That is most of a
+    // duel: somebody hiding, somebody looking for them. Whoever walks into it
+    // is seen within a seventh of a second, and from then on it is fifteen.
+    idleAfterMs: 800,
+    idleIntervalMs: 130,
+    // With one opponent it looks for one body, which costs half of what looking
+    // for two does. Which one it has hold of is another matter: this often it
+    // looks past them, and this soon after a shot that found nobody.
+    glanceMs: 1000,
+    doubtMs: 500,
+    // Somebody who is not playing makes it look for two, which on an iPhone is
+    // forty milliseconds a reading against twenty-three. This long without two
+    // in the picture, and it goes back to looking for one.
+    crowdMs: 8000,
+    // How much of the graphics chip's time it may have. Somebody is found just
+    // as well at eight readings a second as at sixteen, measured with an
+    // iPhone's delay, so a reading that takes longer is followed by a longer
+    // rest: the phone works as hard with two people about as with one, and
+    // less hard, not more, once it is hot and everything takes it longer.
+    duty: 0.3,
+    // But with somebody there it never waits longer than this for the next one,
+    slowestMs: 110,
+    // unless that would leave the chip no time for anything else.
+    maxDuty: 0.7,
     maxAgeMs: 260,              // floor; the real limit follows the device below
     // The capture pipeline is serial — grab, infer, reply, grab again — so the
     // gap between readings is always longer than the inference itself. 1.5x

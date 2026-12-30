@@ -1,324 +1,305 @@
-import { Vector3 } from 'three';
+// What is printed over the room during a match.
+//
+// Along the top is what you read, down by the hand is what you press, and the
+// middle is for playing. Life is up there because no thumb and no gun ever
+// is. The shots left are on the key that reloads them: it is the same
+// question, and the key was there already.
+//
+// Each mode gets only what is about it. Against the monsters there is one
+// number, the wave. Against people there is a score, because there can be
+// eight of them and the question is always who is ahead.
+//
+// The page is only touched when something on it changes, so a normal frame
+// writes nothing at all.
+
 import { CONFIG } from '/shared/config.js';
 import { aimPadPx } from './hitbox.js';
-import { doomText } from './doom-text.js';
-import { CONFIG as CFG } from '/shared/config.js';
 
-const HEAD_PAD = CFG.vision.headPadFactor;
+const HEAD_PAD = CONFIG.vision.headPadFactor;
 
-const V = CONFIG.vision;
+/** A shot that takes this long to be counted feels like one that missed. */
+const SLOW_PING_MS = 300;
 
-// DOM HUD. Text and bars only change when the underlying value changes, so a
-// normal frame touches the DOM zero times; the only per-frame writes are the
-// enemy markers, and those are transform-only.
+/** Below this much life the bar changes ink. */
+const LOW_LIFE = 35;
+/** With this much of the magazine left, the key asks to be pressed. */
+const LOW_SHOTS = 0.25;
+const LIFE_MARKS = 10;
+/** The ring on the key moves in this many steps, or in shots if there are fewer. */
+const SHOT_MARKS = 15;
 
-const _v = new Vector3();
+const el = (id) => document.getElementById(id);
 
-/**
- * Draw a number as DOOM drew it: one sprite per digit.
- *
- * The <img> elements are reused rather than rebuilt, because this runs on
- * every health and ammo change and replacing nodes would make the browser
- * re-fetch and re-decode sprites it already has.
- */
-function digits(host, value, cache) {
-  if (!host) return;
-  const text = String(value);
-  while (host.children.length > text.length) host.lastChild.remove();
-  while (host.children.length < text.length) {
-    const img = document.createElement('img');
-    img.alt = '';
-    host.append(img);
-  }
-  for (let i = 0; i < text.length; i++) {
-    const want = `./assets/doom/hud/sttnum${text[i]}.png`;
-    const img = host.children[i];
-    if (img.dataset.d !== text[i]) {
-      img.dataset.d = text[i];
-      img.src = want;
-    }
-  }
+/** Best first: most taken down, and of those whoever went down least. */
+export function ranked(players) {
+  return [...players].sort((a, b) => (b.kills || 0) - (a.kills || 0)
+    || (a.deaths || 0) - (b.deaths || 0) || a.id - b.id);
+}
+
+/** One line of a score: the place, the name and how many. */
+export function scoreRow(place, name, kills, mine) {
+  const li = document.createElement('li');
+  li.classList.toggle('me', mine);
+  const at = document.createElement('i');
+  at.textContent = `${place}º`;
+  const who = document.createElement('span');
+  who.textContent = name;
+  const n = document.createElement('b');
+  n.textContent = String(kills || 0);
+  li.append(at, who, n);
+  return li;
 }
 
 export class Hud {
   constructor() {
     this.el = {
-      hud: document.getElementById('hud'),
-      hpDigits: document.getElementById('hp-digits'),
-      ammoDigits: document.getElementById('ammo-digits'),
-      ammo: document.getElementById('ammo'),
-
-      crosshair: document.getElementById('crosshair'),
-      hitmarker: document.getElementById('hitmarker'),
-      damage: document.getElementById('damage-flash'),
-      ads: document.getElementById('btn-ads'),
-      adsZoom: document.getElementById('ads-zoom'),
-      hurtDir: document.getElementById('hurt-dir'),
-      scoreboard: document.getElementById('scoreboard'),
-      killfeed: document.getElementById('killfeed'),
-      markers: document.getElementById('markers'),
-      dead: document.getElementById('dead-overlay'),
-      deadBy: document.getElementById('dead-by'),
-      respawn: document.getElementById('btn-respawn'),
-      ping: document.getElementById('ping'),
-      fps: document.getElementById('fps'),
-      scan: document.getElementById('scan'),
-      link: document.getElementById('link'),
-      diag: document.getElementById('diag'),
-      reloadBtn: document.getElementById('btn-reload'),
-      toast: document.getElementById('toast'),
+      hud: el('hud'),
+      damage: el('damage'),
+      life: el('life'),
+      hp: el('hp-text'),
+      shots: el('shots-text'),
+      shotsLeft: el('shots-left'),
+      wave: el('wave'),
+      waveN: el('wave-n'),
+      score: el('score'),
+      killfeed: el('killfeed'),
+      link: el('link'),
+      hint: el('hint'),
+      reload: el('btn-reload'),
+      ads: el('btn-ads'),
+      down: el('down'),
+      downBy: el('down-by'),
+      downCount: el('down-count'),
+      downGo: el('down-go'),
+      say: el('say'),
+      markers: el('markers'),
+      diag: el('diag'),
     };
-
-    this._hp = -1;
-    this._ammo = -1;
-    this._magSize = 0;
-    this._reloading = false;
-    this._ping = -1;
-    this._fps = -1;
-    this._scoreKey = '';
-    this._canRespawn = null;
+    this.debug = new URLSearchParams(location.search).get('debug') === '1';
+    this.el.diag.hidden = !this.debug;
     this._boxes = [];
-    this.showBoxes = new URLSearchParams(location.search).get('debug') === '1';
-    this._diagText = '';
-    if (this.showBoxes) document.getElementById('diag').hidden = false;
-    this._toastTimer = 0;
+    this._hintTimer = 0;
+    this.reset('pve');
   }
 
-  show() {
-    this.el.hud.hidden = false;
+  /** Clean, and set out for one kind of match. */
+  reset(mode) {
+    this._shown = {};
+    this.damageCount = 0;
+    this._frame = 0;
+    this.el.damage.style.borderWidth = '0';
+    this.el.wave.hidden = mode !== 'pve';
+    this.el.score.hidden = mode !== 'pvp';
+    this.el.killfeed.replaceChildren();
+    this.el.link.hidden = true;
+    this.el.hint.hidden = true;
+    this.stand();
+  }
+
+  show(on) {
+    this.el.hud.hidden = !on;
+  }
+
+  /** Has this changed since it was last written? */
+  _new(key, value) {
+    if (this._shown[key] === value) return false;
+    this._shown[key] = value;
+    return true;
   }
 
   // ---------------------------------------------------------------- vitals
 
-  /**
-   * Health, in DOOM's big red digits.
-   *
-   * The marine's face used to sit beside them, cycling five damage levels
-   * plus a wince and a grin. It is the most recognisable thing on DOOM's
-   * status bar and it still went, because this screen is mostly live camera
-   * and the face was a second copy of a number that was already there.
-   */
-  setHealth(hp, max) {
-    if (hp === this._hp) return;
-    this._hp = hp;
-    digits(this.el.hpDigits, Math.max(0, hp), this._digitCache);
+  setLife(hp, max) {
+    if (!this._new('hp', hp)) return;
+    const left = Math.max(0, hp);
+    this.el.hp.textContent = String(left);
+    this.el.life.style.setProperty('--lit', Math.ceil((left * LIFE_MARKS) / max));
+    this.el.life.classList.toggle('low', hp < LOW_LIFE);
   }
 
-  setAmmo(cur, magSize, reloading) {
-    if (cur !== this._ammo) {
-      this._ammo = cur;
-      digits(this.el.ammoDigits, Math.max(0, cur), this._digitCache);
-      this.el.ammo.classList.toggle('empty', cur === 0);
+  /**
+   * The arrow round the count is the magazine: it runs down as you shoot and
+   * goes round again as it loads. Nearly empty, the key turns the colour of
+   * everything that wants pressing.
+   *
+   * @param {number} ammo @param {number} mag
+   * @param {number} loading how far through a reload, 0 to 1; 1 when it is not
+   */
+  setShots(ammo, mag, loading) {
+    const busy = loading < 1;
+    const marks = Math.min(mag, SHOT_MARKS);
+    const lit = busy ? Math.floor(loading * marks) : Math.ceil((ammo * marks) / mag);
+    if (this._new('shots', busy ? '' : String(ammo))) this.el.shots.textContent = this._shown.shots;
+    if (this._new('shotsLeft', Math.round((lit * 100) / marks))) {
+      this.el.shotsLeft.setAttribute('stroke-dasharray', `${this._shown.shotsLeft} 100`);
     }
-    if (reloading !== this._reloading) {
-      this._reloading = reloading;
-      this.el.ammo.classList.toggle('reloading', reloading);
-      this.el.reloadBtn.classList.toggle('spin', reloading);
-    }
+    const low = !busy && ammo <= mag * LOW_SHOTS;
+    if (this._new('low', low)) this.el.reload.classList.toggle('low', low);
   }
 
   /**
    * The sights went up or down.
    *
    * `available` is whether the camera can actually magnify. When it cannot,
-   * the button still works — the weapon still drops out of the way, the
-   * reticle still closes, the shot is still steadier — but it stops
-   * claiming a magnification it is not delivering, and says so once. A
-   * control that looks like it did nothing is worse than one that explains
-   * itself.
+   * the button still works — the weapon still comes up to the eye and the
+   * shot is still steadier — but it stops claiming a magnification it is not
+   * delivering, and says so once. A control that looks like it did nothing is
+   * worse than one that explains itself.
    */
   setAds(on, available) {
-    document.body.classList.toggle('ads', on);
-    this.el.ads?.classList.toggle('no-zoom', !available);
     if (on && !available && !this._warnedNoZoom) {
       this._warnedNoZoom = true;
-      this.toast('esta camera nao tem zoom: a mira firma, mas nao aproxima', 3200);
+      this.hint('Sem zoom nesta câmera: a mira só firma', 3200);
     }
+  }
+
+  /** What the button promises, once the camera has said what it can do. */
+  setZoom(factor) {
+    this.el.ads.firstElementChild.textContent = factor > 1.05
+      ? `${factor.toFixed(1).replace('.', ',')}×` : 'Mira';
+  }
+
+  // ---------------------------------------------------------------- panels
+
+  setWave(n) {
+    if (!this._new('wave', n)) return;
+    this.el.waveN.textContent = String(n);
+    this.el.wave.classList.remove('fresh');
+    void this.el.wave.offsetWidth;
+    this.el.wave.classList.add('fresh');
   }
 
   /**
-   * How far the sights have come up, 0 to 1, every frame.
-   *
-   * The reticle closes as the view magnifies, which is the one piece of
-   * feedback that says the sights are UP rather than merely toggled.
+   * The top three. If you are not one of them the third line is you, with
+   * your own place on it: with eight people in the room the board is as tall
+   * as it is with three, and you are always on it.
    */
-  setAdsAmount(t, factor) {
-    const el = this.el.crosshair;
-    if (el) el.style.setProperty('--ch-scale', (1 - t * 0.45).toFixed(3));
-
-    const z = this.el.adsZoom;
-    if (!z) return;
-    // Redrawn only when the reading changes: this runs every frame, and
-    // rebuilding a run of glyph elements sixty times a second to show the
-    // same number is work for nothing.
-    const text = factor > 1.05 ? factor.toFixed(1).replace('.', ',') + 'X' : '';
-    if (text === this._zoomText) return;
-    this._zoomText = text;
-    z.replaceChildren(text ? doomText(text, 2) : document.createTextNode(''));
-  }
-
-  setStats(ping, fps, scanRate) {
-    if (ping !== this._ping) {
-      this._ping = ping;
-      this.el.ping.textContent = ping + 'ms';
-    }
-    if (fps !== this._fps) {
-      this._fps = fps;
-      this.el.fps.textContent = fps + 'fps';
-    }
-    if (scanRate !== this._scan) {
-      this._scan = scanRate;
-      this.el.scan.textContent = scanRate + 'Hz';
-      // No readings at all means the camera is not being analysed, which the
-      // player needs to know: nothing they shoot will ever register.
-      this.el.scan.classList.toggle('bad', !scanRate);
-    }
-
-    // These numbers are only worth screen space when one of them is bad.
-    // Shown permanently they are the brightest thing on a HUD that is mostly
-    // live video, and the player can do nothing with them in a good round.
-    const sick = !scanRate || ping > 180 || (fps > 0 && fps < 24);
-    const show = this.showBoxes || sick;
-    if (show !== this._linkShown) {
-      this._linkShown = show;
-      this.el.link.hidden = !show;
-    }
-  }
-
-  setScoreboard(players, meId) {
-    // Alone in the room there is no score to compare, so the board is simply
-    // not drawn. One fewer thing between the player and the person they are
-    // trying to shoot.
-    const list = players.size < 2
-      ? []
-      : [...players.values()].sort((a, b) => (b.kills || 0) - (a.kills || 0)).slice(0, 6);
-    const key = list.map((p) => `${p.id}:${p.kills || 0}:${p.name}`).join('|');
-    if (key === this._scoreKey) return;
-    this._scoreKey = key;
-    this.el.scoreboard.replaceChildren(...list.map((p) => {
+  setScore(players, meId) {
+    const list = ranked([...players.values()].filter((p) => p.playing));
+    const key = list.map((p) => `${p.id}:${p.kills}:${p.deaths}:${p.name}`).join('|');
+    if (!this._new('score', key)) return;
+    if (list.length < 2) {
       const li = document.createElement('li');
-      if (p.id === meId) li.className = 'me';
-      const name = document.createElement('span');
-      name.textContent = p.name;
-      const b = document.createElement('b');
-      b.textContent = String(p.kills || 0);
-      // Name first, kills hard against the right edge: the column of numbers
-      // stays aligned however long the names are.
-      li.append(name, b);
-      return li;
-    }));
+      li.className = 'alone';
+      li.textContent = 'Esperando alguém entrar';
+      this.el.score.replaceChildren(li);
+      return;
+    }
+    const mine = list.findIndex((p) => p.id === meId);
+    const rows = list.slice(0, 3).map((p, i) => [i, p]);
+    if (mine > 2) rows[2] = [mine, list[mine]];
+    this.el.score.replaceChildren(...rows.map(([i, p]) => scoreRow(i + 1, p.name, p.kills, p.id === meId)));
   }
 
   // ---------------------------------------------------------------- events
 
-  hitmarker(kind = '') {
-    const h = this.el.hitmarker;
-    h.classList.remove('show', 'head', 'kill');
-    void h.offsetWidth; // restart the animation
-    h.classList.add('show');
-    if (kind) h.classList.add(kind);
-  }
-
-  crosshairKick() {
-    const c = this.el.crosshair;
-    c.classList.add('kick');
-    requestAnimationFrame(() => c.classList.remove('kick'));
-  }
-
-  onTarget(yes) {
-    this.el.crosshair.classList.toggle('on-target', yes);
-  }
-
   /**
-   * @param {number} [bearing] radians, 0 = straight ahead, positive = to the
-   *   right. Omit when the source is unknown.
+   * DOOM's P_DamageMobj adds the damage to a running count capped at 100, and
+   * P_PlayerThink drains one a tic; ST_doPaletteStuff reads eight levels of
+   * red off it. The count and the levels are those. What they drive is a
+   * frame round the edge of the screen, as thick as the level, and never the
+   * whole field: a chaingun lands seven times a second, and a full screen
+   * changing at that rate is exactly what triggers a photosensitive seizure.
    */
-  tookDamage(bearing, amount) {
-    // The full-screen red flash is rate-limited, and the limit is a safety
-    // requirement rather than a taste call. fireIntervalMs is 135, so a
-    // player under sustained fire takes up to 7.4 hits a second; firing the
-    // flash on every one of them puts a saturated-red full-field flash right
-    // in the 3-60 Hz photosensitive-seizure band, whose peak sensitivity sits
-    // at 15-20 Hz. WCAG 2.3.1 caps it at three per second and saturated red
-    // is called out separately as the worst case. Two per second, and the
-    // direction arc — which does not flash the whole field — still fires on
-    // every hit, so no information is lost.
-    // DOOM's P_DamageMobj: the damage is ADDED to a running count that is
-    // capped at 100, and P_PlayerThink drains one per tic. ST_doPaletteStuff
-    // then reads the count and picks a red palette, `(count+7)>>3` of eight.
-    // Nothing here fires an animation; drainDamage below does the rest.
-    this.damageCount = Math.min(100, (this.damageCount || 0) + (amount || 10));
-
-    if (bearing === undefined) return;
-    const h = this.el.hurtDir;
-    // A custom property, not a transform: the arc is a conic gradient drawn
-    // in polar coordinates, so the bearing is the gradient's start angle.
-    // Conic 0deg already points up and grows clockwise, which is exactly how
-    // bearing is defined, so the two map one to one.
-    h.style.setProperty('--a', `${(bearing * 57.2958).toFixed(1)}deg`);
-    h.classList.remove('show');
-    void h.offsetWidth;
-    h.classList.add('show');
+  tookDamage(amount) {
+    this.damageCount = Math.min(100, this.damageCount + (amount || 10));
   }
 
-  /**
-   * DOOM's red palette, drained a tic at a time.
-   *
-   * Called every frame. `damagecount` loses one per tic — 100 damage fades
-   * over 100 tics, just under three seconds — and the eight palette steps
-   * come straight out of ST_doPaletteStuff. Capped at the same .55 the
-   * gradient was capped at, so a full count is as red as the old flash got
-   * at its peak and arrives by swelling rather than by snapping on.
-   */
   drainDamage(dt) {
-    if (!this.damageCount) {
-      if (this._redLevel) { this._redLevel = 0; this.el.damage.style.opacity = '0'; }
-      return;
-    }
+    if (!this.damageCount && !this._frame) return;
     this.damageCount = Math.max(0, this.damageCount - dt * 35);
-    const level = Math.min(8, (Math.ceil(this.damageCount) + 7) >> 3);
-    if (level === this._redLevel) return;
-    this._redLevel = level;
-    this.el.damage.style.opacity = (level / 8).toFixed(3);
+    const level = this.damageCount ? Math.min(8, (Math.ceil(this.damageCount) + 7) >> 3) : 0;
+    if (level === this._frame) return;
+    this._frame = level;
+    this.el.damage.style.borderWidth = `${level * 2.5}px`;
   }
 
-  killfeed(text) {
+  /** @param {string} text @param {boolean} [mine] you are in it */
+  killfeed(text, mine = false) {
     const div = document.createElement('div');
+    div.className = mine ? 'plate me' : 'plate';
     div.textContent = text;
     this.el.killfeed.prepend(div);
-    // Two lines, not four, and gone in under three seconds. Everyone is in
-    // the same room: the feed is repeating something the player already saw
-    // and heard, so it earns a glance, not a column.
+    // Two lines, and gone in three seconds. Everyone is in the same room: it
+    // is repeating something the player already saw and heard.
     while (this.el.killfeed.children.length > 2) this.el.killfeed.lastChild.remove();
-    setTimeout(() => div.remove(), 2800);
+    setTimeout(() => div.remove(), 3000);
   }
 
-  /** @param {boolean} canRespawn the lock has expired, the button is live */
-  setDead(active, byName, canRespawn) {
-    const shouldHide = !active;
-    if (this.el.dead.hidden !== shouldHide) {
-      this.el.dead.hidden = shouldHide;
-      // The class is what hides the combat chrome; see body.dead in the CSS.
-      document.body.classList.toggle('dead', active);
-      if (active) this.el.deadBy.textContent = byName ? 'eliminado por ' + byName : 'eliminado';
-    }
-    if (!active) {
-      this._canRespawn = null;
+  /** One line for a moment. Empty takes down whatever is there. */
+  hint(text, ms = 2600) {
+    this.el.hint.textContent = text;
+    this.el.hint.hidden = !text;
+    clearTimeout(this._hintTimer);
+    if (text) this._hintTimer = setTimeout(() => { this.el.hint.hidden = true; }, ms);
+  }
+
+  // ------------------------------------------------------------------ down
+
+  /** On the floor. `by` is who did it. */
+  fall(by) {
+    this.el.down.hidden = false;
+    this.el.down.disabled = true;
+    this.el.downBy.replaceChildren(...(by ? [Object.assign(document.createElement('b'), { textContent: by }), ' derrubou você'] : ['Você caiu']));
+    this.el.downCount.hidden = false;
+    this.el.downGo.hidden = true;
+    this._shown.count = null;
+    /** For whoever has the screen read out: said once, with the first count. */
+    this._who = by ? `${by} derrubou você. ` : '';
+    // The blood says it from here on.
+    this.damageCount = 0;
+    this.hint('');
+    document.body.classList.add('down');
+  }
+
+  /** How long is left, in milliseconds. At zero the screen starts to answer. */
+  countDown(ms) {
+    const n = Math.ceil(ms / 1000);
+    if (!this._new('count', n)) return;
+    if (n > 0) {
+      this.el.downCount.textContent = String(n);
+      if (n === 5 || n === 3) this.el.say.textContent = `${this._who}Você volta em ${n} segundos`;
+      this._who = '';
       return;
     }
-    if (canRespawn !== this._canRespawn) {
-      this._canRespawn = canRespawn;
-      this.el.respawn.disabled = !canRespawn;
-    }
+    this.el.downCount.hidden = true;
+    this.el.downGo.hidden = false;
+    this.el.down.disabled = false;
+    this.el.say.textContent = 'Toque na tela para voltar';
+    this.el.down.focus({ preventScroll: true });
   }
 
-  toast(text, ms = 2600) {
-    this.el.toast.textContent = text;
-    this.el.toast.hidden = false;
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => {
-      this.el.toast.hidden = true;
-    }, ms);
+  stand() {
+    this.el.down.hidden = true;
+    document.body.classList.remove('down');
+    this.el.say.textContent = '';
+  }
+
+  // ------------------------------------------------------------------ link
+
+  /**
+   * How the match itself is doing, and only when something is wrong. The
+   * numbers behind it are for ?debug=1: a player can do nothing with a ping.
+   *
+   * @param {object} s
+   * @param {boolean} s.online  there is a line to the server, or none is needed
+   * @param {number} s.ping     milliseconds
+   * @param {number|null} s.scan readings of the camera a second; null when
+   *   nobody is being looked for
+   */
+  setLink({ online, ping, fps, scan }) {
+    // Slow for five seconds on end, and not for one bad reading of it.
+    this._laggy = ping > SLOW_PING_MS ? (this._laggy || 0) + 1 : 0;
+    let text = '';
+    if (!online) text = 'Sem conexão. Tentando de novo…';
+    else if (!this.el.down.hidden) text = ''; // it can wait till you are up
+    else if (scan === 0) text = 'Ligando o leitor de pessoas…';
+    else if (scan < 0) text = 'Sem o leitor de pessoas. Recarregue a página.';
+    else if (this._laggy >= 10) text = 'Conexão lenta';
+    if (this.debug) text += ` ${fps} fps, ${ping} ms${scan === null ? '' : `, ${scan} Hz`}`;
+    if (!this._new('link', text)) return;
+    this.el.link.textContent = text;
+    this.el.link.hidden = !text;
   }
 
   // ---------------------------------------------------------------- targets
@@ -329,31 +310,21 @@ export class Hud {
    * is eating it, instead of failing silently.
    */
   updateDiag(tracker, aim, turnedAwayDeg) {
-    if (!this.showBoxes) return;
+    if (!this.debug) return;
     const st = tracker.stats;
     const age = Math.round(tracker.age());
     const max = Math.round(tracker.maxAge());
-    const text =
-      `motor     ${tracker.backend}
-`
-      + `leitura   ${tracker.rate} Hz   ${Math.round(tracker.lastMs)} ms
-`
-      + `idade     ${age} / ${max} ms ${age > max ? '<em>VELHA</em>' : ''}
-`
-      + `vistos    ${st.raw}
-`
-      + `pequenos  ${st.tooSmall}
-`
-
-      + `validos   ${st.ok}
-`
-      + `girou     ${turnedAwayDeg === null ? '-' : turnedAwayDeg.toFixed(0) + ' graus'}
-`
-      + `alvo      ${aim ? '<b>' + aim.zone + '</b>' : '<em>nenhum</em>'}`;
-    if (text !== this._diagText) {
-      this._diagText = text;
-      this.el.diag.innerHTML = text;
-    }
+    const text = [
+      `motor     ${tracker.backend}`,
+      `leitura   ${tracker.rate} Hz   ${Math.round(tracker.lastMs)} ms`,
+      `idade     ${age} / ${max} ms${age > max ? '   VELHA' : ''}`,
+      `vistos    ${st.raw}`,
+      `pequenos  ${st.tooSmall}`,
+      `validos   ${st.ok}`,
+      `girou     ${turnedAwayDeg === null ? '-' : `${turnedAwayDeg.toFixed(0)} graus`}`,
+      `alvo      ${aim ? `${aim.zone}, ${Math.round(aim.box.turned)} graus` : 'nenhum'}`,
+    ].join('\n');
+    if (this._new('diag', text)) this.el.diag.textContent = text;
   }
 
   /**
@@ -365,7 +336,7 @@ export class Hud {
    * overlay that disagrees with the test is worse than no overlay.
    */
   updateTargets(tracker, aim, vetoed, drift) {
-    if (!this.showBoxes) return;
+    if (!this.debug) return;
     const stale = tracker.age() > tracker.maxAge();
     const people = stale ? [] : tracker.people;
     const dx = drift ? drift.dx : 0;

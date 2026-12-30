@@ -4,16 +4,17 @@
 // mean a full texture upload per frame — the single most expensive thing you can
 // do on a phone in a game like this.
 
-// Resolution is range. The marker is read by counting the cells inside it, so
-// every extra pixel across the frame is extra metres of play distance. The
-// decode cost is paid by the browser's video pipeline, not by the game loop,
-// and only a small window of the frame is ever analysed.
+// The size of the picture is how sharp the room looks, and nothing else: the
+// reader of people gets one of 320 whatever this is, so nobody is hit from any
+// further away for it. What it does cost is heat, and how much of it only a
+// phone can say. `?cam=720` asks for the smaller one, to tell the two apart.
+const SMALL = new URLSearchParams(location.search).get('cam') === '720';
 const CONSTRAINTS = {
   audio: false,
   video: {
     facingMode: { ideal: 'environment' },
-    width: { ideal: 1920 },
-    height: { ideal: 1080 },
+    width: { ideal: SMALL ? 1280 : 1920 },
+    height: { ideal: SMALL ? 720 : 1080 },
     frameRate: { ideal: 30, max: 30 },
   },
 };
@@ -165,6 +166,37 @@ export class CameraFeed {
       /* the camera refused; the feature degrades to no magnification */
     }
     return this.zoom.factor;
+  }
+
+  /**
+   * Back to the picture this camera started with, if it has come down to a
+   * thumbnail.
+   *
+   * An iPhone that let go of the camera while the page was away gives it back
+   * without its settings: 144 by 192 where there were 1080 by 1920. Asking
+   * for them again is enough. Opening the camera again is for when it is not.
+   */
+  async sharpen() {
+    const { el } = this;
+    const small = () => el.videoWidth * el.videoHeight < (this.width * this.height) / 4;
+    if (!this.active || this._sharpening || !small()) return;
+    this._sharpening = true;
+    try {
+      await this.track.applyConstraints(CONSTRAINTS.video);
+      await new Promise((done) => { setTimeout(done, 1000); });
+      if (this.active && small()) {
+        const stream = await navigator.mediaDevices.getUserMedia(CONSTRAINTS);
+        const old = this.stream;
+        this.stream = stream;
+        [this.track] = stream.getVideoTracks();
+        el.srcObject = stream;
+        await el.play();
+        old.getTracks().forEach((t) => t.stop());
+      }
+    } catch (err) {
+      console.error('camera:', err); // a thumbnail is still a picture
+    }
+    this._sharpening = false;
   }
 
   stop() {

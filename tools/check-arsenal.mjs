@@ -1,0 +1,72 @@
+// Does the arsenal still hang together?
+//
+//     npm run check
+//
+// The weapon a player sees and the weapon the server allows are described in
+// two files, and the pictures and sounds they name are a third thing again.
+// Nothing at runtime notices when they disagree: a wrong cadence just feels
+// off, a missing frame draws as nothing, a missing sound is silence. All
+// three have shipped here. This takes a fraction of a second and says which.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { CONFIG } from '../shared/config.js';
+import {
+  DOOM_WEAPONS, TIC_MS, cadenceTics, framesOf, loadsItself, reloadPlan, soundsOf,
+} from '../client/src/arsenal.js';
+
+const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'assets');
+const offsets = JSON.parse(readFileSync(path.join(ASSETS, 'doom', 'offsets.json'), 'utf8'));
+
+const problems = [];
+const expect = (ok, what) => { if (!ok) problems.push(what); };
+
+for (const [key, spec] of Object.entries(DOOM_WEAPONS)) {
+  const gun = CONFIG.weapons[key];
+  expect(gun, `${key}: in the arsenal but not in CONFIG.weapons`);
+  if (!gun) continue;
+
+  expect(cadenceTics(spec) === gun.fireTics,
+    `${key}: the animation takes ${cadenceTics(spec)} tics between shots, the server allows one every ${gun.fireTics}`);
+  expect(loadsItself(spec) === !!gun.selfLoading,
+    `${key}: selfLoading disagrees with its firing table`);
+  expect(spec.attack.some((s) => s.shot), `${key}: nothing in its firing table shoots`);
+  expect(spec.attack.some((s) => s.refire), `${key}: its firing table never lets the trigger back in`);
+
+  for (const f of framesOf(spec)) {
+    expect(existsSync(path.join(ASSETS, 'doom', `${f}.png`)), `${key}: no picture for ${f}`);
+    expect(offsets[f], `${key}: no offsets for ${f}, so it would land anywhere`);
+  }
+  for (const s of soundsOf(spec)) {
+    expect(existsSync(path.join(ASSETS, 'sfx', `${s}.wav`)), `${key}: no sound file for ${s}`);
+  }
+
+  if (!gun.infiniteAmmo && !gun.selfLoading) {
+    const plan = reloadPlan(spec, gun.reloadMs);
+    expect(Math.abs(plan.k / TIC_MS - 1) < 0.02,
+      `${key}: the reload is drawn for ${(spec.reload.tics * TIC_MS).toFixed(0)} ms and the server takes ${gun.reloadMs}`);
+    expect(plan.down < plan.up && plan.up < plan.rack,
+      `${key}: a reload of ${gun.reloadMs} ms has no time left to load anything`);
+    expect(plan.cues.every((c, i) => !i || c.at > plan.cues[i - 1].at), `${key}: its reload sounds are out of order`);
+    expect(plan.knocks.every((n) => n.at > plan.down * 0.9 && n.at < plan.rack),
+      `${key}: something knocks the gun while it is still pointed`);
+    // A gun that sits still and silent for longer than this reads as stuck.
+    const beats = [0, ...plan.knocks.map((n) => n.at), plan.rack];
+    const quiet = Math.max(...beats.slice(1).map((b, i) => b - beats[i]));
+    expect(quiet < 450, `${key}: ${quiet.toFixed(0)} ms of its reload have nothing happening`);
+  }
+}
+for (const key of Object.keys(CONFIG.weapons)) {
+  expect(DOOM_WEAPONS[key], `${key}: in CONFIG.weapons but not in the arsenal`);
+}
+
+if (problems.length) {
+  for (const p of problems) console.error('  x ' + p);
+  process.exit(1);
+}
+for (const [key, spec] of Object.entries(DOOM_WEAPONS)) {
+  const t = cadenceTics(spec);
+  console.log(`  ${key.padEnd(9)} ${String(t).padStart(2)} tics  ${(60000 / (t * TIC_MS)).toFixed(1).padStart(5)} rounds a minute`);
+}
+console.log('  arsenal and server agree');
