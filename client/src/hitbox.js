@@ -61,6 +61,15 @@ export function pickTarget(people, aimX, aimY, sticky = false) {
   return best;
 }
 
+/**
+ * How far off they are, taking the nearer of two answers. Somebody crouching,
+ * or behind a wall to the waist, is short without being far, and their
+ * shoulders say so.
+ */
+export function nearestOf(body, focalPx) {
+  return focalPx * Math.min(V.bodyTallM / bodyHeight(body), V.bodyWideM / body.scale);
+}
+
 /** Rough distance in metres from how tall the person looks. HUD only. */
 export function distanceOf(body, focalPx) {
   const h = bodyHeight(body);

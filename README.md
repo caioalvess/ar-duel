@@ -262,6 +262,35 @@ imagem. Nunca faz isso com a mira em cima ou perto de
 quem ele já tem, e meio segundo depois de um tiro no vazio ele espia de novo. No
 teste com um curioso no canto e o adversário entrando, achou em 41 e 853 ms.
 
+## Até onde o tiro vai
+
+No duelo a arma alcança **8 metros**, e mirando alcança tantas vezes mais quanto o
+zoom da câmera amplia: com 2,4x, uns 19. É regra do jogo (`vision.reachM`), igual
+para todo mundo. Antes era o que o leitor conseguisse achar: firme até 7 metros,
+sorte a 8. Quem atira em alguém além disso lê "Longe demais", e se a câmera tem
+zoom, "Longe demais: aproxime a mira".
+
+Para os 8 metros serem firmes, o leitor olha de dois jeitos (`_nearer` em
+`people.js`). Ele recebe 320 pontos de lado seja do que for: do quadro inteiro, ou
+só do quadrado do meio, onde tudo fica quase duas vezes maior e onde está a mira.
+Sem ninguém na mira ele alterna, e segue a pessoa na imagem em que ela apareceu.
+Não lê mais vezes por isso. Com alguém por perto fora da mira, olha o meio a cada
+meio segundo com essa pessoa pintada de preto, porque ao lado de alguém perto o
+modelo não acha quem está a 8 metros.
+
+A distância sai da altura e dos ombros, e vale a menor das duas (`nearestOf` em
+`hitbox.js`): quem se agacha ou fica atrás de um muro fica baixo, não longe. Ela
+supõe uma lente comum, então de um celular para outro os 8 metros variam perto de
+um metro.
+
+Medido com cinco pessoas recortadas de foto na sala, no jogo inteiro:
+
+| | trava | não trava |
+| --- | --- | --- |
+| sem mirar | 8 m, 5 de 5, em pé e deitado | 9,5 m, 1 de 5; 10 m, nenhuma |
+| mirando, 2,4x | 19 m, 5 de 5 | 23 m, 2 de 5 |
+| só da cintura para cima | 6 m, 5 de 5 | 7,5 m, 1 de 5 |
+
 ## O que é do jogo e o que é do mundo
 
 O jogo divide o trabalho com a sala em que vocês estão, e só simula o que a
@@ -498,6 +527,7 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_queda.js linha` e `tela` | linha cortada, linha muda, página recarregada, menu e saída no meio |
 | `_mira_leitor.js` | quanto o leitor trabalha, quando descansa e o que diz quando emudece |
 | `_mira_trava.js` | se ler menos vezes custa alguma coisa à mira |
+| `_mira_alcance.js` e `_mira_longe.js` | até que distância a mira trava, e com alguém passando do lado |
 | `_mira_porta.js` | a espera na porta: leitor lento, leitor que falha, desistir no meio |
 | `_mira_servidor.mjs` | as regras, direto no código do servidor e com o relógio na mão |
 
@@ -506,6 +536,7 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | arquivo | o que ajustar |
 | --- | --- |
 | `shared/config.js` | dano, cadência, pente, vida, respawn, e a seção `vision` |
+| `vision.reachM` | até onde o tiro vai no duelo, em metros, sem mirar |
 | `vision.minHeightPx` | altura mínima na tela para um corpo valer como alvo |
 | `vision.aimPadFrac` | folga da mira, em fração do lado curto da tela |
 | `vision.maxAgeMs` | quão velha uma leitura pode estar e ainda valer um tiro |

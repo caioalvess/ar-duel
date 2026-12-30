@@ -203,6 +203,22 @@ export const CONFIG = {
     aimGraceMs: 220,
     minHeightPx: 48,            // smaller than this on screen is not trustworthy
 
+    // How far a gun reaches in a duel, and the sights carry it as many times
+    // further as they magnify: eight metres, and nineteen aimed. It is a rule
+    // and not what the reader happens to manage, so that it is the same for
+    // everybody, whatever their phone and however long it has been watching.
+    // The half is for telling metres from a picture, which is never exact.
+    reachM: 8.5,
+    // Once on somebody it holds on this much further, or whoever stands on the
+    // line has the crosshair blinking at them.
+    reachSlack: 1.15,
+    // What body.js measures of somebody, in metres: from the ears to the
+    // ankles, and the shoulders. Off photographs of five people put at known
+    // distances. `personHeightM` below is a head taller than the first, and
+    // reads a quarter too far; what a shot is worth is tuned to that.
+    bodyTallM: 1.37,
+    bodyWideM: 0.3,
+
     // The one guard against shooting through a wall: you cannot see someone,
     // swing away and still hit them. Deliberately generous — a hand holding a
     // phone is never still, and this must never cost a legitimate shot.

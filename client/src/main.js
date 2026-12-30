@@ -16,7 +16,7 @@ import { Hud } from './hud.js';
 import { CameraFeed } from './feed.js';
 import { Sfx } from './audio.js';
 import { PeopleTracker } from './people.js';
-import { pickTarget, resolveHit, distanceOf } from './hitbox.js';
+import { pickTarget, resolveHit, distanceOf, nearestOf } from './hitbox.js';
 import { Blood } from './blood.js';
 import { Monsters } from './monsters.js';
 import { Portals } from './portal.js';
@@ -190,6 +190,8 @@ class Game {
     this.aim = null;
     this.foe = null;
     this.aimAt = 0;
+    /** When there was last somebody there and out of reach. */
+    this.farAt = -Infinity;
 
     this.prevYaw = 0;
     this.prevPitch = 0;
@@ -722,6 +724,13 @@ class Game {
     );
     if (!hit) return null;
 
+    // `aim` is already on somebody: see reachSlack.
+    const reach = V.reachM * Math.max(1, this.zoomNow) * (this.aim ? V.reachSlack : 1);
+    if (nearestOf(hit.box, this.focalPx()) > reach) {
+      this.farAt = performance.now();
+      return null;
+    }
+
     return {
       box: hit.box,
       zone: hit.zone,
@@ -1165,7 +1174,9 @@ class Game {
     }
 
     if (aim) this.outThere(stage.w / 2, stage.h / 2, aim.distance || SOMEBODY_M, this.wound);
-    else this.tracker.doubt();
+    else if (performance.now() - this.farAt < V.aimGraceMs) {
+      this.hud.hint(this.ads.available && !this.ads.want ? 'Longe demais: aproxime a mira' : 'Longe demais', 1200);
+    } else this.tracker.doubt();
     if (this.weapon.spec.projectile) this.launch(aim ? aim.distance : 0);
     // The server decides whether this claim costs anybody health.
     this.net.sendFire(!!aim, aim ? aim.zone : 'body', aim ? aim.distance : 0, this.aimed, aim?.box.turned);
