@@ -8,6 +8,7 @@
 // nothing; the duel's room is the only screen that talks to anybody else.
 
 import { CONFIG } from '/shared/config.js';
+import { offerFullScreen } from './fullscreen.js';
 import { picture } from './ink.js';
 import { ranked } from './hud.js';
 import { keep, kept } from './saved.js';
@@ -67,6 +68,7 @@ export class Flow {
     screens.setWeapon(this.weapon);
     screens.setName(kept('name'));
     game.weapon.setHand(game.savedHand());
+    offerFullScreen();
 
     // What the menus stand in: a photograph, because nobody has been asked
     // for a camera yet.

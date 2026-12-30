@@ -111,6 +111,10 @@
       <span class="art"><canvas id="home-crowd" aria-hidden="true"></canvas></span>
       <span class="tag"><b>Duelo</b> <span>De 2 a 8 na mesma sala</span></span>
     </button>
+    <button class="key" id="home-full" type="button" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+      Jogue em tela cheia
+    </button>
   </section>
 
   <section id="guns" class="screen" hidden>
@@ -178,6 +182,37 @@
   </section>
 
 </main>
+
+<!-- How to have the whole screen where a page may not ask for it: an iPhone.
+     What is orange in the drawings is what gets pressed, as in the game. Which
+     first drawing is shown depends on the browser: see fullscreen.js. -->
+<dialog id="full" aria-labelledby="full-title">
+  <div class="paper">
+    <h2 id="full-title" tabindex="-1" autofocus>Jogue em tela cheia</h2>
+    <button class="key" id="full-close" type="button" aria-label="Fechar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+    </button>
+    <ol>
+      <li>
+        <svg class="way more" viewBox="0 0 144 88" aria-hidden="true"><path class="phone" d="M10 0v74h4v6h6v4h104v-4h6v-6h4V0"/><path class="grey" d="M20 58h14v16h-14zM40 58h58v16h-58z"/><path class="hot" d="M103 55h22v22h-22z"/><path class="ink" d="M106 64h4v4h-4zM112 64h4v4h-4zM118 64h4v4h-4z"/><path class="card" d="M57 6h68v44h-68z"/><path class="hot" d="M60 9h62v24h-62z"/><g class="line"><path d="M69 19H66v11h14V19h-3M73 25V12M69 16l4-4 4 4"/></g><path class="ink" d="M87 19h28v4h-28z"/><path class="grey" d="M87 39h22v4h-22zM67 37h10v8h-10z"/></svg>
+        <svg class="way page" viewBox="0 0 144 88" aria-hidden="true"><path class="phone" d="M10 0v74h4v6h6v4h104v-4h6v-6h4V0"/><path class="grey" d="M20 58h14v16h-14zM40 58h84v16h-84z"/><path class="hot" d="M39 55h24v22h-24z"/><path class="ink" d="M43 59h16v3h-16zM43 65h16v3h-16zM43 71h10v3h-10z"/><path class="card" d="M39 6h68v44h-68z"/><path class="hot" d="M42 9h62v24h-62z"/><g class="line"><path d="M51 19H48v11h14V19h-3M55 25V12M51 16l4-4 4 4"/></g><path class="ink" d="M69 19h28v4h-28z"/><path class="grey" d="M69 39h22v4h-22zM49 37h10v8h-10z"/></svg>
+        <svg class="way share" viewBox="0 0 144 88" aria-hidden="true"><path class="phone" d="M10 0v74h4v6h6v4h104v-4h6v-6h4V0"/><path class="grey" d="M20 26h104v14h-104zM22 56h8v14h-8zM42 56h8v14h-8zM92 56h10v14h-10zM112 56h10v14h-10z"/><path class="hot" d="M58 48h28v30h-28z"/><g class="line"><path d="M68 60H65v11h14V60h-3M72 66V53M68 57l4-4 4 4"/></g></svg>
+        <svg class="way chrome" viewBox="0 0 144 88" aria-hidden="true"><path class="phone" d="M10 88V14h4V8h6V4h104v4h6v6h4v74"/><path class="grey" d="M20 20h72v16h-72zM20 50h104v6h-104zM20 62h80v6h-80zM20 74h104v6h-104z"/><path class="hot" d="M97 13h28v30h-28z"/><g class="line"><path d="M107 25H104v11h14V25h-3M111 31V18M107 22l4-4 4 4"/></g></svg>
+        <p class="way more">Toque em <svg class="glyph" viewBox="0 0 18 20" role="img" aria-label="três pontos"><path class="ink" d="M1 8h4v4h-4zM7 8h4v4h-4zM13 8h4v4h-4z"/></svg> e em <b>Compartilhar</b></p>
+        <p class="way page">Toque em <svg class="glyph" viewBox="0 0 18 20" role="img" aria-label="três linhas"><path class="ink" d="M1 3h16v3h-16zM1 9h16v3h-16zM1 15h10v3h-10z"/></svg> no endereço e em <b>Compartilhar</b></p>
+        <p class="way share chrome">Toque em <svg class="glyph" viewBox="0 0 18 20" role="img" aria-label="uma seta saindo de uma caixa"><g class="line"><path d="M5 8H2v11h14V8h-3M9 14V1M5 5l4-4 4 4"/></g></svg> para <b>compartilhar</b></p>
+      </li>
+      <li>
+        <svg viewBox="0 0 144 88" aria-hidden="true"><path class="card" d="M12 4h120v80h-120z"/><path class="grey" d="M22 13h10v8h-10zM42 15h52v4h-52zM22 67h10v8h-10zM42 69h40v4h-40z"/><path class="hot" d="M6 28h132v32h-132z"/><g class="line"><path d="M18 36h16v16h-16zM26 40v8M22 44h8"/></g><path class="ink" d="M44 42h70v4h-70z"/></svg>
+        <p>Escolha <b>Adicionar à Tela de Início</b> <small class="way more page">Role a lista ou toque em Ver Mais.</small><small class="way share chrome">Role a lista até encontrar.</small></p>
+      </li>
+      <li>
+        <svg viewBox="0 0 144 88" aria-hidden="true"><path class="phone" d="M10 88V14h4V8h6V4h104v4h6v6h4v74"/><path class="grey" d="M22 18h22v22h-22zM100 18h22v22h-22zM22 54h22v22h-22zM100 54h22v22h-22z"/><path class="hot" d="M48 22h48v48h-48z"/><image href="icon-180.png" x="52" y="26" width="40" height="40"/></svg>
+        <p>Toque em <b>Adicionar</b> e abra o jogo pelo ícone</p>
+      </li>
+    </ol>
+  </div>
+</dialog>
 
 <!-- What went wrong, over whatever screen it went wrong on. -->
 <p id="trouble" class="plate" role="alert" hidden></p>

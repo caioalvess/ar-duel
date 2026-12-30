@@ -153,6 +153,12 @@ sangue são dois vermelhos, por isso ela tem a segunda folha de tinta embaixo.
   outro. Placa e figura do mesmo modo se encostam; os dois modos, nunca. Lado a
   lado em 390 px sobravam 6 px entre eles.
 - Em pé, tudo no início sai de uma medida só, `--art`, a largura da figura.
+- **"Jogue em tela cheia" é pequeno de propósito:** não é um terceiro modo. Em pé fica
+  embaixo dos dois, deitado embaixo do aviso de mirar, e some quando a tela já é
+  inteira.
+- O tutorial dele são três desenhos e uma frase em cada. Nos desenhos vale a regra
+  do jogo: só é laranja o que a pessoa vai apertar. Atrás, o menu com um ponto sim
+  e outro não apagado. Cabe inteiro, sem rolar, em 844×280.
 - O tiro é a tela inteira. Sem giroscópio a tela é o que gira você, e aí existe
   um botão `Fogo`.
 - Cada aviso tem um canto: placar à esquerda, quem caiu à direita, conexão

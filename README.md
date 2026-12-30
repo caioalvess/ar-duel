@@ -382,6 +382,7 @@ client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   flow.js              o que vem depois do que: início, arma, sala, partida, fim
   saved.js             o que o celular lembra: nome, arma e mão
   screens.js           essas telas
+  fullscreen.js        o jogo sem as barras do navegador, onde dá
   hud.js               o que aparece durante a partida, por modo
   ink.js               as cores da interface, e como cada figura é vestida
   room.js              a sala ao entardecer que fica atrás dos menus
@@ -516,6 +517,7 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `tools/wad-sfx.py` | converte som do WAD (formato DMX) pra WAV, sem os cliques |
 | `client/src/ink.js` e o `:root` do `styles.css` | as cores. As regras estão no `DESIGN.md` |
 | `client/src/flow.js` | a ordem das telas |
+| `client/src/fullscreen.js` | o botão "Jogue em tela cheia" e qual primeiro passo o tutorial mostra em cada navegador |
 | `tools/make-icon.py` | redesenha o ícone nos dois formatos |
 | `client/src/audio.js` | sons, todos sintetizados, e o volume |
 
@@ -693,8 +695,28 @@ que tem em pé. Duas coisas devolveram o que faltava:
 
 As porcentagens são da bancada, contra o tamanho da mesma arma em pé no mesmo
 modo. Tela cheia é o jogo aberto pelo ícone da Tela de Início, sem as barras do
-navegador, e é como ele fica melhor deitado. No Safari 26.5 do iPhone
-`fullscreenEnabled` é falso, então a página não tem como pedir isso sozinha.
+navegador, e é como ele fica melhor deitado: 390 pontos de altura contra 280.
+
+### Tela cheia
+
+O botão "Jogue em tela cheia", no início, faz o que cada aparelho permite:
+
+| onde abriu | o que o botão faz |
+| --- | --- |
+| Android | pede tela cheia na hora |
+| Safari 26 do iPhone | abre o tutorial, começando pelos três pontos |
+| Safari 27 | igual, começando pelas três linhas ao lado do endereço |
+| Safari 18 e antes, e Chrome do iPhone | igual, começando pela seta de compartilhar |
+| pelo ícone, ou dentro de outro app | o botão não aparece |
+
+No iPhone a página não pode pedir: `requestFullscreen` só existe no iPad, e
+conferido no Safari 26.5, `fullscreenEnabled` é falso. O ícone também só a pessoa pode
+criar, não há como abrir essa tela por um botão. Os passos e os desenhos dos botões
+vieram do Manual do Usuário do iPhone, da Apple. A versão que vale é a do `Version/`,
+porque a do iOS que o Safari declara ficou parada na 18.
+
+O ícone guarda o endereço de onde foi criado. Se o jogo mudar de endereço, tem de
+ser criado de novo, e nome e arma recomeçam: ele não divide memória com o Safari.
 
 Mudar a cruz de lugar só funciona se a sala for junto, porque o tiro sai pelo
 meio da lente. Por isso `client/src/view.js` tem dois retângulos: `view` é o que

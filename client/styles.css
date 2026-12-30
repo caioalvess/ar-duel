@@ -537,6 +537,76 @@ h1 {
 #gun-stats dd { color: var(--blue); font-weight: 900; font-size: 34px; line-height: .9; }
 #gun-go { position: absolute; }
 
+/* Small, because it is not one of the two ways to play. */
+#home-full {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  height: 44px;
+  padding: 0 14px 2px 11px;
+  font-weight: 700;
+  font-size: 21px;
+  white-space: nowrap;
+}
+
+#home-full svg { width: 20px; height: 20px; }
+
+/* How to have the whole screen, on an iPhone */
+
+#full {
+  position: fixed;
+  inset: 0 0 auto;
+  width: 100%;
+  max-width: none;
+  height: var(--page-h);
+  max-height: none;
+  margin: 0;
+  padding: var(--top) calc(var(--right) + 8px) calc(var(--bottom) + 8px) var(--left);
+  border: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* The menu, with every other dot of it put out. */
+  background: repeating-conic-gradient(var(--night) 0 25%, transparent 0 50%) 0 0 / 6px 6px;
+  color: var(--deep);
+}
+
+#full[open] { display: grid; }
+#full::backdrop { background: none; }
+
+.paper {
+  /* A drawing, as tall as the screen has room for three of them. */
+  --draw: auto;
+  position: relative;
+  margin: auto;
+  padding: 18px;
+  background: var(--paper);
+  box-shadow: 8px 8px 0 var(--blue);
+}
+
+.paper h2 { padding-right: 58px; font-weight: 700; font-size: 36px; line-height: 1; }
+#full-close { position: absolute; right: 12px; top: 12px; }
+#full ol { display: grid; gap: 14px; margin-top: 16px; }
+#full li { counter-increment: step; }
+#full p::before { content: counter(step) '. '; color: var(--blue); font-weight: 900; }
+#full p { font-weight: 500; font-size: 25px; line-height: 1.02; text-wrap: pretty; }
+#full b { font-weight: 800; }
+#full small { display: block; margin-top: 4px; font-size: 20px; }
+#full li > svg { display: block; width: 100%; height: var(--draw); background: var(--spent); clip-path: var(--cut); stroke: none; }
+#full .phone { fill: #fff; stroke: var(--blue); stroke-width: 4; }
+#full .card { fill: #fff; stroke: var(--blue); stroke-width: 3; }
+#full .grey { fill: var(--spent); }
+#full .hot { fill: var(--hot); }
+#full .ink { fill: currentColor; stroke: none; }
+#full .line { fill: none; stroke: currentColor; stroke-width: 2.5; }
+#full svg { shape-rendering: crispEdges; }
+#full .glyph { width: .86em; height: .95em; margin: -.1em .1em; vertical-align: -.14em; }
+/* One first step: the one this browser has. */
+#full .way { display: none; }
+#full[data-way="more"] .more, #full[data-way="page"] .page,
+#full[data-way="share"] .share, #full[data-way="chrome"] .chrome { display: block; }
+
 /* The duel's room */
 
 .sheet {
@@ -642,10 +712,15 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
 @media (orientation: landscape) {
   h1 { left: 50%; top: calc(var(--top) + 6px); translate: -50% 0; font-size: min(calc(var(--page-h) * .27), 10.5vw, 150px); word-spacing: .12em; white-space: nowrap; }
   #home-hint { right: var(--right); top: var(--top); }
+  #home-full { position: absolute; z-index: 2; right: var(--right); top: calc(var(--top) + 46px); }
   .mark { bottom: var(--bottom); width: clamp(220px, 26vw, 330px); }
   .mark .art { height: min(calc(var(--page-h) * .44), 300px); }
   #go-invasion { left: 22%; }
   #go-duel { left: 78%; }
+
+  .paper { --draw: min(calc(var(--page-h) * .33), 140px); width: min(100%, 740px); padding: 12px 18px 16px; }
+  #full ol { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 14px; }
+  #full li { display: grid; align-content: start; gap: 8px; }
 
   #gun-title { top: calc(var(--view-y) + var(--view-h) * .45); }
   #gun-tabs { left: 50%; top: var(--top); translate: -50% 0; grid-template-columns: repeat(6, clamp(66px, 11.6vw, 98px)); }
@@ -707,6 +782,16 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
 @media (orientation: landscape) and (max-height: 330px) {
   #gun-title { top: calc(var(--view-y) + var(--view-h) * .42); }
   .tag { padding-block: 5px 7px; font-size: 19px; }
+  /* Between them and the heads of whoever is waiting for the duel. */
+  #home-hint { padding-block: 3px 5px; }
+  #home-full { top: calc(var(--top) + 35px); }
+  .paper { padding: 8px 14px 10px; }
+  .paper h2 { font-size: 31px; line-height: 44px; }
+  #full-close { right: 8px; top: 6px; width: 46px; height: 46px; }
+  #full ol { gap: 14px; margin-top: 6px; }
+  #full li { gap: 6px; }
+  #full p { font-size: 22px; line-height: .96; }
+  #full small { margin-top: 3px; font-size: 18px; }
   .tag b { font-size: 36px; }
   #gun-stats { gap: 3px; }
   #gun-stats div { padding-block: 2px 4px; }
@@ -744,6 +829,9 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
     padding: calc(var(--top) + 8px) var(--right) calc(var(--bottom) + 6px) var(--left);
   }
 
+  /* A third thing on it, and the two that matter make the room. */
+  #home:has(#home-full:not([hidden])) { --art: min(46vw, calc((var(--page-h) - 60px) * .29)); }
+
   h1 { position: relative; font-size: min(26vw, calc(var(--page-h) * .17), 190px); word-spacing: .12em; white-space: nowrap; }
   #home-hint { display: none; }
 
@@ -768,6 +856,9 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
   #go-invasion .tag { margin-left: calc(var(--art) * -.1); }
   /* These stand in front of their name, so the words keep clear of a boot. */
   #go-duel .tag { margin-right: calc(var(--art) * -.1); padding-right: calc(var(--art) * .1 + 4px); }
+
+  .paper { width: min(100%, 440px); }
+  #full li { display: grid; grid-template-columns: 42% minmax(0, 1fr); align-items: center; gap: 14px; }
 
   /* All there is to say about the gun is above it, and nothing is on it. */
   #guns { display: grid; align-content: start; gap: var(--gap); padding: calc(var(--top) + 62px) var(--right) 0 var(--left); --gap: 10px; }
@@ -838,6 +929,14 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
 /* That phone again, with its whole screen set to large. The lines for whoever
    is still to come go first, and with a full room it can be scrolled. */
 @media (orientation: portrait) and (max-height: 500px) {
+  #home:has(#home-full:not([hidden])) { --art: calc(var(--page-h) * .235); }
+  .tag { font-size: 15px; }
+  .paper { padding: 10px 12px; }
+  .paper h2 { padding-right: 50px; font-size: 29px; line-height: 40px; }
+  #full-close { right: 6px; top: 6px; width: 46px; height: 46px; }
+  #full ol { gap: 8px; margin-top: 8px; }
+  #full p { font-size: 22px; }
+  #full small { font-size: 18px; }
   .sheet { top: calc(var(--top) + 56px); max-height: calc(var(--page-h) - var(--top) - 66px); overflow-y: auto; }
   #lobby-qr { grid-template-columns: 76px 1fr; font-size: 22px; }
   #lobby-who .free { display: none; }
