@@ -154,6 +154,35 @@
     </div>
   </section>
 
+  <!-- The camera is on and nobody is a target yet. Each phone points at one of
+       the others, and from then on they all know who is who: see `call` in
+       flow.js. Which parts of it are up depends on `data-stage`. -->
+  <section id="call" class="screen" data-stage="wait" hidden>
+    <h2 class="unseen" tabindex="-1">Quem é quem</h2>
+    <button class="key back" type="button" aria-label="Voltar" data-back>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+    </button>
+    <!-- Before anybody else is here there is a gun to play with, and this. -->
+    <p id="call-early" class="plate" role="status"><span></span><i aria-hidden="true"></i></p>
+    <button class="small" id="call-now" type="button" hidden>Começar já</button>
+    <p id="call-ask" class="plate" role="status">Aponte para <b></b></p>
+    <p id="call-hint" class="plate" role="status"></p>
+    <button class="second" id="call-skip" type="button">Pular</button>
+    <b id="call-count" role="timer"></b>
+    <div id="call-foot">
+      <div id="call-list">
+        <p id="call-title" role="status"></p>
+        <p id="call-note"></p>
+        <ol aria-label="Quem falta"></ol>
+      </div>
+      <div id="call-does">
+        <button class="go" id="call-go" type="button">Começar</button>
+        <button class="second" id="call-guest" type="button">Alguém de fora?</button>
+        <button class="second" id="call-again" type="button">Gravar de novo</button>
+      </div>
+    </div>
+  </section>
+
   <section id="pause" class="screen" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
     <div class="says">
       <h2 id="pause-title" tabindex="-1">Pausa</h2>
@@ -162,6 +191,7 @@
     </div>
     <div class="does">
       <button class="go" id="pause-on" type="button">Continuar</button>
+      <button class="second" id="pause-guest" type="button" hidden>Alguém de fora?</button>
       <button class="second" id="btn-hand" type="button">Trocar de mão</button>
       <button class="second" id="pause-out" type="button">Sair</button>
     </div>

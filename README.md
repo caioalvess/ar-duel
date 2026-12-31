@@ -131,21 +131,92 @@ Três coisas faziam um tiro legítimo sumir sem explicação:
 - **O servidor descartava em silêncio.** Adversário caído, acabou de voltar,
   recarregando — tudo era nada acontecendo. Cada caso agora diz o motivo.
 
-### Quem levou, com três ou mais
+### Quem está na mira, e se está jogando
 
-A câmera sabe que há alguém na mira, não sabe quem. Com duas pessoas não há o que
-decidir. Com mais, quem decide é a bússola: o celular fica na frente de quem o
-segura, então para onde ele aponta é para onde a pessoa está virada. O detector
-diz se o corpo na mira está de frente, de lado ou de costas (`turned`, em
-`body.js`), e o servidor escolhe o vivo cujo rumo combina com isso
-(`pickVictim`).
+A câmera sabe que há alguém na mira, não sabe quem. Adivinhar no meio da partida
+demorava e errava: num duelo em família, alguns tiros em quem estava de fora
+tiravam vida de quem jogava. Então o jogo pergunta antes, uma vez, e dali em diante
+sabe.
+
+**A gravação.** Todo mundo entra, e cada celular mostra um nome: `Aponte para Pai`.
+Dois segundos com a pessoa na mira e ela está gravada. Com dois, um aponta para o
+outro. Com mais gente é uma roda: cada celular grava uma pessoa só, todos ao mesmo
+tempo, e o servidor passa adiante. Aí conta 3, 2, 1 e começa para todos juntos.
+
+Quem chega primeiro espera de arma na mão (`early`, em `main.js`): atira, recarrega e
+mira, e nada disso vai para o servidor. O leitor fica desligado até alguém entrar.
+
+O que se grava é a pessoa inteira, e não a cor da roupa: cabelo, corpo, roupa e
+sapato viram 512 números, por uma rede pequena que faz só isso (`who.tflite`, a
+OSNet x0.25, meio megabyte). O rosto não é procurado, e nenhuma foto sai do aparelho.
+Serve de costas também: a mesma pessoa de frente e de costas se parece 0,74, de
+costas nas duas 0,79, e duas pessoas diferentes 0,47.
+
+Junto vai a altura, medida pela inclinação do celular. Ela só fala contra: uma
+criança com a roupa do pai não é o pai.
+
+- **Quem sai e volta** continua gravado enquanto a sala existir.
+- **Parecidos demais** o jogo avisa antes de começar, e diz quem.
+- **Alguém de fora?** é um botão, na contagem e na pausa: aponta uma vez para quem
+  está por ali e não joga, e essa pessoa deixa de contar.
+- **Quem chega com a partida andando** entra direto, e é gravado na primeira vez que
+  alguém mira nele.
+- **Pular** deixa alguém sem gravação. Vale para essa pessoa o que valia antes, os
+  sinais daqui de baixo.
+
+Os sinais que já existiam continuam, e agora só desempatam (`client/src/who.js`):
+
+- **o braço.** Quem joga segura o celular na frente do corpo (`armsOf`, em `body.js`).
+- **o lado.** Cada celular diz ao servidor para onde aponta, e os outros comparam com
+  o corpo que veem (`turned`, em `body.js`, erra uns 9 graus).
+- **o lugar.** Ninguém está em dois lugares, e quem não joga continua não jogando
+  quando some da câmera por um instante.
+- **a cor da camisa e da calça**, só para quem não foi gravado.
+
+**O que a primeira partida em família mostrou**, em 31/12/2026: de 238 tiros com
+alguém na mira, 118 não contaram, e muitos eram bons. Três causas, três consertos:
+
+- **Contra a luz** a pessoa vira sombra, e a rede não conhece sombra. Quando ela está
+  escura assim, o recorte é clareado antes de ser lido (`develop`, no worker). Em
+  fotos com o sol atrás, reconhecer a pessoa certa foi de 56% para 86%.
+- **De perto** os pés saem da imagem, e a comparação continuava usando a última vez que
+  a pessoa foi vista inteira, mesmo que tivesse sido um borrão. Agora vale sempre a
+  mais recente, e uma olhada só não basta para dizer que não é ela.
+- **De braço erguido e virada para onde o celular dela aponta**, a aparência sozinha não
+  a põe mais para fora (`who.aiming`). Onze tiros daquela partida teriam contado.
+
+O preço é pequeno com dois jogadores (alguém de fora que conta: de 9,1% para 9,4%) e
+maior com cinco (de 21% para 31%), quase sempre com essa pessoa de celular na mão. O
+`Alguém de fora?` resolve.
+
+**Na dúvida, o tiro conta.** O servidor só confere se o jogador citado está na
+partida e de pé.
+
+Quem não joga também não é transparente. Com a mira em cima dessa pessoa, a bala
+para nela: não pega no adversário que está atrás, nem naquele de quem a mira acabou
+de sair (`strangerAt`, em `hitbox.js`).
+
+Os números em `CONFIG.who` saíram de 173 pessoas filmadas, lidas pelo leitor do jogo, e
+de duelos simulados bala por bala com elas (`_mira_chamada.js`):
+
+| | sem gravar | gravado |
+| --- | --- | --- |
+| 2 jogadores: tiro certo que conta | 96% | 98% |
+| 3 jogadores | 95% | 99% |
+| 5 jogadores | 89% | 97% |
+| tiro em alguém de fora que conta, no começo da partida | 30% | 11% |
+| o mesmo, com essa pessoa gravada como de fora | | 1 a 2% |
+
+O que ainda escapa: alguém de fora que ninguém gravou, de celular erguido ou vestido
+parecido (é para isso o `Alguém de fora?`), tirar
+ou pôr um casaco no meio, e sair do sol forte para o escuro. Dois jogadores sem
+camisa e com o mesmo short não foram medidos, porque não há foto disso no conjunto;
+o mais perto são pares de roupa igual, que a cor sozinha acerta em 60% e a rede em 94%.
 
 A bússola responde pelo **alto do celular**. Em pé isso é para onde a câmera
 olha; deitado é um quarto de volta para o lado, e é preciso somar o giro da tela
-(`look.heading`). Sem isso, três pessoas na sala tinham três nortes.
-
-É estimativa, e bússola dentro de casa desvia. Com duas pessoas é exato; com três
-ou mais, duas viradas para o mesmo lado podem ser trocadas.
+(`look.heading`). Sem isso, três pessoas na sala tinham três nortes. Ela também
+pula, então quem gira é o giroscópio, e ela só puxa o rumo devagar (`_findNorth`).
 
 ### A mira
 
@@ -202,20 +273,13 @@ o jogador não conseguia acertar nada. Tudo isso foi revertido. A lição ficou
 anotada no topo da seção `vision` do config — não resolva problema de mira
 apertando o detector.
 
-O que a trava não cobre: se a câmera vê uma pessoa de verdade, o jogo acerta.
-TV ligada com gente, pôster grande ou espelho são pessoas legítimas para o
-modelo.
-
-Quem leva o dano é decidido no servidor. Com um oponente vivo não há o que
-decidir. Com mais de um, a câmera sabe que há *uma pessoa* ali mas não *qual*,
-e o desempate usa a bússola: quem estiver virado de volta para o atirador é
-quem provavelmente está na frente dele. Com duas pessoas isso é exato; num
-grupo grande pode errar de alvo.
+Esta trava não olha quem é a pessoa. TV ligada com gente, pôster grande ou espelho
+são gente para o modelo, e quem separa os jogadores do resto é o `who.js`.
 
 ### Custo
 
-O primeiro acesso baixa cerca de **7 MB** comprimidos (runtime de visão e
-modelo), e depois fica em cache. O servidor comprime com gzip ao servir; sem
+O primeiro acesso baixa cerca de **7,5 MB** comprimidos (runtime de visão e os dois
+modelos), e depois fica em cache. O servidor comprime com gzip ao servir; sem
 isso seriam 18 MB.
 
 A análise roda num worker, então o gatilho não espera por ela: quando você
@@ -227,10 +291,11 @@ jogo prefere não acertar a acertar errado.
 de verdade, em 29/12/2026, um iPhone segurou 60 quadros por segundo durante uns
 três minutos, caiu para 45 e chegou a 20. Por isso o leitor:
 
-- tem um orçamento: uns 30% do tempo do aparelho (`vision.duty`). Leitura que
+- tem um orçamento: uns 22% do tempo do aparelho (`vision.duty`; eram 30%, e o iPhone
+  mais rápido lia 11 vezes por segundo sem ganhar nada). Leitura que
   demora mais é seguida de um descanso maior, então duas pessoas na sala ou um
-  celular já quente não fazem ele trabalhar mais. Dá de 8 a 15 leituras por
-  segundo, e entre uma e outra quem carrega a mira é o giroscópio. No mesmo filme,
+  celular já quente não fazem ele trabalhar mais. Dá umas 8 leituras por
+  segundo com alguém na imagem, e entre uma e outra quem carrega a mira é o giroscópio. No mesmo filme,
   com o atraso do iPhone, com 16 ou 11 por segundo a mira fica travada na pessoa a
   mesma fração do tempo;
 - num duelo de dois, procura **uma** pessoa e não duas. Procurando duas e achando
@@ -258,8 +323,8 @@ a primeira que acha e não larga, e aí o outro jogador podia passar do lado del
 noite toda sem levar um tiro. Por isso, a cada segundo, ele olha uma vez com
 aquela pessoa pintada de preto (`_glance` em `people.js`). Se aparecer mais
 alguém, procura duas, e volta a procurar uma quando passam 8 segundos sem duas na
-imagem. Nunca faz isso com a mira em cima ou perto de
-quem ele já tem, e meio segundo depois de um tiro no vazio ele espia de novo. No
+imagem. Nunca faz isso com a mira em cima ou perto de quem ele já tem, a não ser
+que essa pessoa não esteja jogando, e meio segundo depois de um tiro no vazio ele espia de novo. No
 teste com um curioso no canto e o adversário entrando, achou em 41 e 853 ms.
 
 ## Até onde o tiro vai
@@ -402,13 +467,15 @@ server/      HTTP estático + WebSocket na mesma porta; vida, munição e placar
 client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   detector.worker.js   detecção de pessoa, fora do thread de render
   people.js            recorta o quadro e conversa com o worker
+  scan.js              a gravação de uma pessoa, antes da partida
+  who.js               qual dos jogadores é quem está na mira, ou nenhum
   hitbox.js            caixa da pessoa -> zona atingida
   arsenal.js           as seis armas como dado: quadros, tics, sons, recarga
   doom-weapon.js       a arma na tela: máquina de estados e composição
   crosshair.js         a mira, no mesmo canvas da arma
   view.js              quanto da página está à mostra, e onde fica a mira
   bolts.js             as bolas de plasma, voando até o ponto da mira
-  flow.js              o que vem depois do que: início, arma, sala, partida, fim
+  flow.js              o que vem depois do que: início, arma, sala, gravação, partida, fim
   saved.js             o que o celular lembra: nome, arma e mão
   screens.js           essas telas
   fullscreen.js        o jogo sem as barras do navegador, onde dá
@@ -491,7 +558,10 @@ esfria o iPhone só o iPhone diz. O que mudou:
 - A câmera em 1080p é só nitidez: o leitor recebe 320 pontos de lado de qualquer
   jeito. `?cam=720` pede a menor, para sentir no aparelho quanto ela esquenta.
 - Nos menus a câmera continua ligada de propósito. No iPhone, um minuto com ela
-  desligada e o Safari pede permissão de novo.
+  desligada e o Safari pede permissão de novo. Mas vai devagar: 20 segundos sem
+  servir para nada, no menu ou esperando alguém com o celular parado, e ela cai de 30
+  para 10 imagens por segundo (`ease`, em `feed.js`). Qualquer uso traz de volta. Na
+  partida de 31/12 um celular ficou cinco minutos assim antes do primeiro duelo.
 - A câmera é um `<video>` atrás de um canvas transparente. Jogar o vídeo numa
   textura do three.js custaria um upload por frame.
 - Os sensores não fazem conta no evento: guardam o ângulo cru, e o quaternion é
@@ -527,6 +597,19 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_queda.js linha` e `tela` | linha cortada, linha muda, página recarregada, menu e saída no meio |
 | `_mira_leitor.js` | quanto o leitor trabalha, quando descansa e o que diz quando emudece |
 | `_mira_trava.js` | se ler menos vezes custa alguma coisa à mira |
+| `_mira_quem.js` | tiro de verdade em gente 3D: o adversário e gente de fora, com a bússola certa ou torta |
+| `_mira_chama_tela.js` | a tela da gravação em todos os estados e tamanhos, com oito nomes |
+| `_mira_chama_dois.js` | dois navegadores que se enxergam gravando um ao outro |
+| `_mira_espera.js` e `_mira_espera_tela.js` | esperar de arma na mão: o que funciona, o que não vai para o servidor, e se cabe |
+| `_mira_economia.js` | a câmera que vai devagar, volta, e a que se recusa |
+| `_mira_luz.js` e `_mira_chega.js` | reconhecer contra a luz, e quem vem de longe para perto |
+| `_mira_chamada_srv.mjs` | quem grava quem, com gente chegando, saindo e caindo no meio |
+| `_mira_chamada.js` | duelos simulados com gente de verdade gravada, e quem conta no tiro |
+| `_mira_juiz.js` e `_mira_tres.js` | milhares de duelos simulados: quantas vezes o `who.js` acerta |
+| `_mira_tiros.js` | bala por bala, num duelo com mais alguém na sala |
+| `_mira_costas.js` | o pego de surpresa, de costas, sem nada aprendido ainda |
+| `_mira_custo.js` | quanto custa saber quem é quem |
+| `_mira_norte.js` | para onde cada celular diz que aponta, em pé e deitado |
 | `_mira_alcance.js` e `_mira_longe.js` | até que distância a mira trava, e com alguém passando do lado |
 | `_mira_porta.js` | a espera na porta: leitor lento, leitor que falha, desistir no meio |
 | `_mira_servidor.mjs` | as regras, direto no código do servidor e com o relógio na mão |
@@ -541,6 +624,8 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `vision.aimPadFrac` | folga da mira, em fração do lado curto da tela |
 | `vision.maxAgeMs` | quão velha uma leitura pode estar e ainda valer um tiro |
 | `client/src/hitbox.js` | onde ficam cabeça, tronco e pernas dentro da caixa |
+| `shared/config.js`, `call` | quantas olhadas fazem uma gravação, a contagem e o quanto é parecido demais |
+| `shared/config.js`, `who` | quanto pesa cada sinal de que a pessoa na mira está jogando |
 | `shared/config.js` → `weapons` | os tics, o pente e o chumbo de cada arma, direto do `info.c` |
 | `client/src/monsters.js` | de onde cada monstro ataca (`hold`), quantos tiros por rajada (`shots`) e o descanso entre elas (`again`) |
 | `client/src/shots.js` | velocidade, pontaria e dano do que eles jogam (`KINDS`) |

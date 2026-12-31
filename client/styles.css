@@ -150,7 +150,7 @@ svg {
 /* A photograph for the menus to stand in. In a match the camera is all there
    is down here. */
 #room { z-index: 0; }
-body[data-screen="match"] #room, body[data-screen="pause"] #room { display: none; }
+body:is([data-screen="match"], [data-screen="call"], [data-screen="pause"]) #room { display: none; }
 #gl { z-index: 1; pointer-events: auto; touch-action: none; }
 #blood { z-index: 2; }
 #gun2d { z-index: 3; pointer-events: none; }
@@ -678,11 +678,110 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
 
 .small:active, .small:focus-visible { background: var(--deep); outline: 0; }
 
+/* Who is who: the camera, whom to point it at, and the ring that closes round
+   the crosshair, which is drawn by crosshair.js. */
+
+#call-ask, #call-hint { position: absolute; text-align: center; }
+#call-ask { font-weight: 500; font-size: 26px; }
+/* Any heavier and the dot of the i closes: Caio reads Calo. */
+#call-ask b { font-weight: 600; white-space: nowrap; }
+#call-hint {
+  left: 50%;
+  top: calc(var(--view-y) + var(--eye) + max(74px, min(var(--view-w), var(--view-h)) * .155));
+  translate: -50% 0;
+  background: var(--paper);
+  color: var(--deep);
+  white-space: nowrap;
+}
+
+#call-skip { position: absolute; bottom: var(--bottom); width: auto; min-width: 150px; }
+
+#call-count {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--view-y) + var(--eye));
+  translate: -50% -54%;
+  color: var(--paper);
+  font-weight: 900;
+  font-size: min(calc(var(--view-h) * .5), 260px);
+  line-height: .74;
+  -webkit-text-stroke: 18px var(--blue);
+  paint-order: stroke fill;
+}
+
+#call-foot { position: absolute; bottom: var(--bottom); display: grid; gap: 18px; }
+#call-list { padding: 16px 18px 18px; background: var(--paper); box-shadow: 8px 8px 0 var(--blue); }
+#call-title { font-weight: 700; font-size: 34px; line-height: .92; text-wrap: balance; }
+#call-note { margin-top: 6px; font-weight: 500; font-size: 23px; text-wrap: pretty; }
+#call-list ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 14px; margin-top: 10px; }
+#call-list ol:empty { display: none; }
+
+#call-list li { overflow: hidden; font-weight: 500; font-size: 23px; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap; }
+
+#call-does { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#call-does .go { grid-column: 1 / -1; }
+/* Over the camera, and not on a sheet: they bring their own line. */
+#call-does .second, #call-skip { position: relative; isolation: isolate; background: var(--blue); font-size: min(23px, 5.9vw); }
+#call-skip { position: absolute; }
+#call-does .second::before, #call-skip::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: -1;
+  background: var(--face, var(--paper));
+  clip-path: var(--cut);
+}
+:is(#call-does .second, #call-skip):is(:active, :focus-visible) { --face: var(--deep); }
+#call-guest[hidden] + #call-again { grid-column: 1 / -1; }
+
+/* Waiting with the gun in hand. What it is waiting for is one small line next to
+   the way out, clear of everything there is to play with, and it is three dots
+   that say it is still waiting. */
+#call[data-stage="early"] { pointer-events: none; }
+#call[data-stage="early"] > * { pointer-events: auto; }
+#call-early {
+  position: absolute;
+  left: calc(var(--left) + 58px);
+  top: calc(var(--top) + 6px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  max-width: calc(100% - var(--left) - var(--right) - 58px);
+  padding: 0 11px 2px;
+  font-weight: 500;
+  font-size: min(20px, 5.6vw);
+  line-height: 1;
+}
+#call-early span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#call-early i {
+  flex: none;
+  width: 21px;
+  height: 5px;
+  margin-top: 7px;
+  background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 0 8px);
+  animation: waiting 2s steps(1) infinite;
+}
+#call-now { position: absolute; left: calc(var(--left) + 58px); top: calc(var(--top) + 54px); }
+
+@keyframes waiting {
+  0% { clip-path: inset(0 16px 0 0); }
+  25% { clip-path: inset(0 8px 0 0); }
+  50%, 100% { clip-path: inset(0); }
+}
+
+#call:not([data-stage="early"]) :is(#call-early, #call-now),
+#call:not([data-stage="ask"]) :is(#call-ask, #call-hint, #call-skip),
+#call:not([data-stage="count"]) #call-count,
+#call:is([data-stage="ask"], [data-stage="early"]) #call-foot,
+#call[data-stage="count"] #call-list { display: none; }
+
 /* Pause, and how it went */
 
 #pause {
   display: grid;
-  align-content: center;
+  align-content: safe center;
+  overflow-y: auto;
   justify-content: center;
   gap: 18px 44px;
   background: rgba(36, 23, 201, .94);
@@ -705,7 +804,10 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
 .next .go { grid-column: 1 / -1; }
 
 /* Paused: the room stays, and what is written over it steps aside. */
-body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidden; }
+body:is([data-screen="pause"], [data-screen="call"]) #hud > :not(#damage):not(#curtain) { visibility: hidden; }
+/* Waiting with the gun in hand there is all of it but what is about a match. */
+body[data-screen="call"]:has(#call[data-stage="early"]) #hud > :is(#trigger, #news, #tools, #btn-fire) { visibility: visible; }
+body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidden; }
 
 /* ------------------------------------------------------------ lying down */
 
@@ -752,6 +854,16 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
      space down there. */
   #hint { left: 50%; top: calc(var(--top) + 38px); translate: -50% 0; width: max-content; max-width: 340px; }
   #score:not([hidden]) ~ #news #hint { left: max(50%, calc(var(--left) + 364px)); }
+  /* No score up there while waiting, and the notice instead. */
+  body[data-screen="call"] #score:not([hidden]) ~ #news #hint { left: auto; right: var(--right); top: var(--top); translate: none; }
+
+  #call-ask { left: 50%; top: var(--top); translate: -50% 0; font-size: 28px; white-space: nowrap; }
+  #call-skip { right: var(--right); }
+  #call-foot { left: calc(var(--left) + 64px); right: calc(var(--right) + 8px); max-width: 760px; margin: 0 auto; }
+  #call[data-stage="wait"] #call-foot { grid-template-columns: minmax(0, 1fr) 236px; align-items: end; gap: 26px; }
+  #call[data-stage="wait"] #call-foot:not(:has(#call-does button:not([hidden]))) { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  #call[data-stage="wait"] #call-does { grid-template-columns: 1fr; }
+  #call[data-stage="count"] #call-foot { max-width: 520px; }
 
   #pause { grid-template-columns: minmax(0, auto) 280px; padding: 12px var(--right) 12px var(--left); }
   #pause .says { max-width: 420px; }
@@ -878,6 +990,12 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
     padding: 20px;
   }
 
+  #call-ask { left: calc(var(--left) + 60px); right: var(--right); top: var(--top); padding-block: 9px 12px; }
+  #call-ask b { display: block; font-size: min(46px, 11.4vw); line-height: .9; }
+  #call-skip { left: 50%; translate: -50% 0; }
+  #call-foot { left: var(--left); right: var(--right); max-width: 520px; margin: 0 auto; }
+  #call-list { margin-right: 8px; }
+
   #lobby-qr { grid-template-columns: min(44%, 170px) 1fr; align-items: center; gap: 16px; font-size: 26px; text-align: left; }
   #lobby-who ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #news {
@@ -926,6 +1044,17 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
   #killfeed :nth-child(n + 2), #news:has(#hint:not([hidden])) #killfeed { display: none; }
 }
 
+/* A full duel, and four things to press under it. */
+@media (orientation: portrait) and (max-height: 660px) {
+  #pause { gap: 12px; }
+  #pause .says { gap: 6px; }
+  #pause .ranking { gap: 0; }
+  #pause .ranking li { font-size: 21px; line-height: 1; }
+  #pause .does { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #pause .does :is(.go, #pause-out, #pause-guest[hidden] + #btn-hand) { grid-column: 1 / -1; }
+  #pause .does .second { font-size: min(23px, 5.9vw); }
+}
+
 /* That phone again, with its whole screen set to large. The lines for whoever
    is still to come go first, and with a full room it can be scrolled. */
 @media (orientation: portrait) and (max-height: 500px) {
@@ -940,6 +1069,12 @@ body[data-screen="pause"] #hud > :not(#damage):not(#curtain) { visibility: hidde
   .sheet { top: calc(var(--top) + 56px); max-height: calc(var(--page-h) - var(--top) - 66px); overflow-y: auto; }
   #lobby-qr { grid-template-columns: 76px 1fr; font-size: 22px; }
   #lobby-who .free { display: none; }
+  #pause { padding-block: 8px; }
+  #pause h2 { font-size: 30px; }
+  #pause .says p { font-size: 21px; line-height: 1; }
+  #pause .ranking li { font-size: 19px; padding-block: 0 1px; }
+  #pause .go { height: 50px; }
+  #pause .second { height: 44px; }
 }
 
 /* A mouse, for trying it at a desk. A phone has no hover to get stuck on. */

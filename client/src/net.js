@@ -1,5 +1,6 @@
 import { C2S, S2C, FLAG, REPLACED } from '/shared/protocol.js';
 import { keepOpen, keptOpen } from './saved.js';
+import { unpack } from './scan.js';
 
 // Networking. With the virtual arena gone there are no positions to send, no
 // snapshots to interpolate and no lag compensation to do: the camera already
@@ -22,6 +23,8 @@ export class Net {
     this.name = '';
     /** Carried into the match, or '' while only in the room. */
     this.weapon = '';
+    /** In the call: see `deal` in server/room.js. */
+    this.calling = false;
     this.rtt = 0;
     /** Everybody in the room, you included, whether they are playing or not. */
     this.players = new Map();
@@ -35,6 +38,9 @@ export class Net {
       spawn: () => {},
       ammo: () => {},
       nohit: () => {},
+      /** How the call is going, and what everybody looks like. */
+      call: () => {},
+      signs: () => {},
       /** The line went down, or came back: true while there is one. */
       line: () => {},
     };
@@ -57,6 +63,7 @@ export class Net {
       // The line dropped in the middle of a match, so this walks back into
       // it: with a fresh life, and with the score the key gets back.
       if (this.weapon) this._send({ t: C2S.ENTER, w: this.weapon });
+      else if (this.calling) this._send({ t: C2S.CALL });
       this.on.line(true);
     };
 
@@ -121,6 +128,7 @@ export class Net {
     this.ws = null;
     this.connected = false;
     this.weapon = '';
+    this.calling = false;
     this.id = 0;
     this.players.clear();
     ws?.close();
@@ -158,6 +166,8 @@ export class Net {
           p.playing = (row[2] & FLAG.PLAYING) !== 0;
           p.kills = row[3];
           p.deaths = row[4];
+          p.heading = row[5];
+          p.tilt = row[6];
         }
         break;
 
@@ -180,6 +190,16 @@ export class Net {
       case S2C.SPAWN: this.on.spawn(m); break;
       case S2C.AMMO: this.on.ammo(m); break;
       case S2C.NOHIT: this.on.nohit(m); break;
+      case S2C.CALL: this.on.call(m); break;
+
+      case S2C.SIGNS: {
+        const read = (s) => ({ whole: unpack(s.whole), top: unpack(s.top), mark: s.top });
+        const signs = new Map();
+        // Nobody is in their own camera, so nobody looks like you.
+        for (const [id, s] of Object.entries(m.signs)) if (Number(id) !== this.id) signs.set(Number(id), read(s));
+        this.on.signs(signs, m.out.map(read));
+        break;
+      }
 
       case S2C.PING:
         if (typeof m.rtt === 'number') this.rtt = Math.round(m.rtt);
@@ -203,21 +223,61 @@ export class Net {
    */
   enter(weapon) {
     this.weapon = weapon;
+    this.calling = false;
     this._send({ t: C2S.ENTER, w: weapon });
   }
 
-  /** Out of the match, and still in the room. */
+  /** Out of the match or of the call, and still in the room. */
   leave() {
     this.weapon = '';
+    this.calling = false;
     this._send({ t: C2S.LEAVE });
   }
 
-  /** Compass heading, so whoever you shoot can be told which way it came from. */
-  sendHeading(deg) {
-    this._send({ t: C2S.INPUT, h: Math.round(deg) });
+  /** The camera is on: ready to be recorded, and to record. */
+  call() {
+    this.calling = true;
+    this._send({ t: C2S.CALL });
+  }
+
+  /** @param {number} of who it is, or 0 for somebody who is not playing */
+  sendSign(of, { whole, top }) {
+    this._send({ t: C2S.SIGN, of, whole, top });
+  }
+
+  /** That one goes in without being recorded. */
+  sendSkip(of) {
+    this._send({ t: C2S.SKIP, of });
+  }
+
+  /** With whoever there is. */
+  sendStart() {
+    this._send({ t: C2S.START });
+  }
+
+  /** Everybody to be recorded again. */
+  sendAgain() {
+    this._send({ t: C2S.AGAIN });
+  }
+
+  /** Recording somebody who is not playing: wait for me, or do not any more. */
+  sendBusy(on) {
+    this._send({ t: C2S.BUSY, on });
   }
 
   /**
+   * Which way the camera points: along the compass, if there is one, and how
+   * far up. Whoever you shoot is told which way it came from, and it is how
+   * the others' phones tell you from somebody who is not playing.
+   */
+  sendHeading(deg, tilt) {
+    const msg = { t: C2S.INPUT, u: Math.round(tilt) };
+    if (typeof deg === 'number') msg.h = Math.round(deg);
+    this._send(msg);
+  }
+
+  /**
+   * @param {number|null} who the player who was under the crosshair, if one was
    * @param {number} [dist] metres to the target, so the server can work out
    *   how much of a shotgun's spread cone actually lands on them
    * @param {boolean} [aimed] the sights were up and settled when this went
@@ -225,13 +285,11 @@ export class Net {
    *   phone reports about its own camera — the server cannot see through
    *   it. What it buys is a tighter cone, never a hit: the shot still has
    *   to land on a body the server agrees is there.
-   * @param {number} [turned] which way that body was facing, in degrees. With
-   *   three or more in the match it is how the server tells them apart.
    */
-  sendFire(hit, zone, dist, aimed, turned) {
-    const msg = { t: C2S.FIRE, hit: hit ? 1 : 0, z: zone, d: dist ? Math.round(dist * 10) : 0 };
+  sendFire(who, zone, dist, aimed) {
+    const msg = { t: C2S.FIRE, z: zone, d: dist ? Math.round(dist * 10) : 0 };
+    if (who !== null) msg.v = who;
     if (aimed) msg.a = 1;
-    if (Number.isFinite(turned)) msg.f = Math.round(turned);
     this._send(msg);
   }
 

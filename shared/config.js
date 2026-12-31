@@ -187,12 +187,15 @@ export const CONFIG = {
     // as well at eight readings a second as at sixteen, measured with an
     // iPhone's delay, so a reading that takes longer is followed by a longer
     // rest: the phone works as hard with two people about as with one, and
-    // less hard, not more, once it is hot and everything takes it longer.
-    duty: 0.3,
+    // less hard, not more, once it is hot and everything takes it longer. It
+    // was three tenths, and the fastest iPhone here read ten or eleven times a
+    // second with it, for nothing, and came out of a match the hottest.
+    duty: 0.22,
     // But with somebody there it never waits longer than this for the next one,
-    slowestMs: 110,
+    slowestMs: 125,
     // unless that would leave the chip no time for anything else.
     maxDuty: 0.7,
+    printPx: 960,               // long side of the picture people are told apart in
     maxAgeMs: 260,              // floor; the real limit follows the device below
     // The capture pipeline is serial — grab, infer, reply, grab again — so the
     // gap between readings is always longer than the inference itself. 1.5x
@@ -279,7 +282,97 @@ export const CONFIG = {
     legMultiplier: 0.6,
   },
 
+  // Telling players from everybody else in the picture: client/src/who.js. The
+  // numbers are logarithms of odds, and add up; above nothing it is a player.
+  who: {
+    // Before looking at anything: in a duel, somebody under the crosshair is
+    // rather your opponent than not.
+    hunch: 0.5,
+    // How they hold their arms. Off 550 photographs, with and without a phone in
+    // hand: a phone held up shows in nine of ten and arms hanging in one of 25.
+    arms: { up: 0.95, between: -0.4, down: -2.6 },
+    // How far apart two phones' compasses are at first, and how often that is
+    // any guide. Off five duels between real iPhones.
+    compassDeg: 35,
+    compassTrust: 0.75,
+    // How well a body's turn is read, with how squarely a phone is held.
+    bodyDeg: 25,
+    lesson: 0.04,               // how much one reading of a player teaches
+    leastOdds: 0.12,            // no difference is ever ruled out altogether
+    forgetMs: 40_000,           // and what was learnt fades
+    newCompass: 0.3,            // how far a compass nobody has checked yet is
+    lessons: 20,                // held against its player, and when it is checked
+    aimDeg: 12,                 // a phone tilted less than this is being aimed,
+    upDeg: 32,                  // and further than this it is not
+    steady: 8,                  // readings that what is thought of somebody rests on
+    hold: 0.8,                  // slower to let go of somebody than to take them on
+    apart: 0.5,                 // this much more like them, and it is the other one
+    // Where people are. Out of the picture for a moment, or lost while the phone
+    // swung round, they are still who they were, and players do not jump.
+    rememberMs: 4000,
+    recall: 2,                  // readings that what is remembered counts for
+    roughM: 0.6,                // how roughly a place is known: this much,
+    rough: 0.15,                // and this much of how far off it is
+    paceM: 2.5,                 // metres a second
+    perM: 1.5,                  // held against them for every metre beyond that
+    elsewhere: -2.5,            // and never more than this
+    // What they look like against how they were recorded: detector.worker.js.
+    // Off 1200 photographs of 260 people by several cameras, through this very
+    // reader: 0.75 for the same person, give or take 0.09, and 0.47 for two of
+    // them. From behind it is the same as from the front.
+    signMid: 0.61,              // where it could be either
+    signPer: 28,                // held for or against them, for each unit off that
+    signFor: 4,
+    signAgainst: -5,
+    sureAfter: 4,               // looks, and one more, before it is all of that
+    // Seen to aim just as their phone says they do, and looks are never more
+    // than this against them. Lower, and with five playing more of the people
+    // who stand about with a phone up are taken for one of them.
+    aiming: 2.3,
+    inDoubt: -1.5,
+    another: 0.6,              // this unlike a moment ago is somebody else
+    printsKept: 6,              // readings an impression of somebody rests on
+    newMs: 100,                 // between looks at somebody never looked at,
+    freshMs: 260,               // at somebody new to the picture
+    againMs: 1100,              // and at somebody already known
+    // How tall, against the height the phone is held at: only for whoever this
+    // very phone recorded, and only against them.
+    tallSlack: 0.2,
+    tallPer: 8,
+    tallAgainst: -2.5,
+    // What they wear, for whoever was not recorded and once there has been time
+    // to learn it. Off 640 pairs of
+    // people in the same photograph: three in four differ by more than 15, and
+    // the same person seen again, in other light, hardly ever does.
+    sameLook: 13,
+    familiar: 0.6,              // the clothes of whoever has been most like them,
+    near: 0.35,                 // or near enough,
+    unlike: 3,                  // and held against anybody else for each bit less,
+    newcomer: 0.8,              // with less for having been seen less,
+    lookAfter: 3,
+    stranger: -4,               // down to this,
+    fromBehind: 0.4,            // and this much of it from behind
+    fewest: 10,                 // seen this often, clothes are half proven
+    sureEnough: 0.8,            // and proven this much, they are the player's
+    sureOfThem: 1.6,            // so much like them that where they are is known
+    longest: 60,
+    looks: 6,                   // front, back, in the sun, in the shade, and others'
+  },
+  // Recording who is who before a duel: client/src/scan.js, and `deal` in
+  // server/room.js.
+  call: {
+    looks: 5,                   // pictures of somebody that make a recording
+    everyMs: 260,               // and how far apart
+    wholeMs: 2500,              // this long for their feet to be seen, then without
+    lostMs: 2500,               // off them for this long and it starts again
+    slack: 0.12,                // this far beside them is still them, in their own heights
+    countMs: 3000,
+    // So much alike that one in ten would be taken for the other. One pair in
+    // two hundred is, or two people in the same uniform.
+    alike: 0.78,
+    others: 6,                  // people about who are not playing
+  },
   net: {
-    inputHz: 5,                 // heartbeat and compass only
+    inputHz: 10,                // heartbeat, and which way the phone points
   },
 };

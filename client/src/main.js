@@ -16,7 +16,10 @@ import { Hud } from './hud.js';
 import { CameraFeed } from './feed.js';
 import { Sfx } from './audio.js';
 import { PeopleTracker } from './people.js';
-import { pickTarget, resolveHit, distanceOf, nearestOf } from './hitbox.js';
+import { Who } from './who.js';
+import { Scan } from './scan.js';
+import { pickTarget, strangerAt, resolveHit, distanceOf, nearestOf } from './hitbox.js';
+import { hitBody } from './body.js';
 import { Blood } from './blood.js';
 import { Monsters } from './monsters.js';
 import { Portals } from './portal.js';
@@ -34,6 +37,7 @@ const V = CONFIG.vision;
 /** Half of DOOM's spread lands inside this much of it: a triangle's median. */
 const HALF_OF_SPREAD = 0.293;
 
+const DEG = 180 / Math.PI;
 const TURN_TAU = 0.13;   // seconds of smoothing on the turn-rate estimate
 /** Turning slower than this, the room is as good as still. Radians a second. */
 const CALM_TURN = 0.12;
@@ -44,6 +48,11 @@ const CALM_TURN = 0.12;
  */
 const HOT_FPS = 54;
 const HOT_COUNTS = 8;
+/** Nobody is looking through the camera any more once the phone has been still,
+ *  or in the menus, for this long: see `ease` in feed.js. */
+const EASE_AFTER_MS = 20000;
+/** Radians a second. Slower than this it is a hand that shakes, or a pocket. */
+const IDLE_TURN = 0.35;
 const ZERO_DRIFT = { dx: 0, dy: 0 };
 // Keep tan() away from its asymptote; past this the reading is useless anyway.
 const clampRad = (a) => Math.max(-1.22, Math.min(1.22, a));
@@ -135,6 +144,25 @@ class Game {
     // readAim() can throw away a reading we have since turned away from.
     this.tracker.getPose = () => ({ yaw: this.look.yaw, pitch: this.prevPitch });
     this.tracker.getDrift = (pose) => this.aimDrift(pose);
+    this.who = new Who();
+    this.tracker.onPeople = (people) => {
+      const now = performance.now();
+      if (this.looking) {
+        this.record(now);
+        return;
+      }
+      this.who.judge(people, this.net.rivals(), (body) => this.facing(body), (body) => this.placeOf(body), (body) => this.tallOf(body), now);
+      this.recordLate(now);
+    };
+    this.tracker.printing = (now) => {
+      if (this.looking) return this.looking.scan?.due(now) || false;
+      return this.newcomer() ? this.scan.due(now) : this.who.due(this.tracker.people, now);
+    };
+    this.tracker.clothes = () => !this.looking && this.net.rivals().some((p) => !this.who.has(p.id));
+    /** The camera on and nobody a target, while they are recorded: see `watch`. */
+    this.looking = null;
+    /** For whoever comes in once it has started. */
+    this.scan = new Scan();
     this.world.onResize = () => {
       this.weapon.resize();
       this.blood.resize();
@@ -160,6 +188,10 @@ class Game {
     this.lastHeadingAt = 0;
     /** In a match, as opposed to on any of the screens round one. */
     this.playing = false;
+    /** In before the others, with this weapon in hand and nobody to hit with
+     *  it: see `early`. And whether it is up yet. */
+    this.waitingWith = null;
+    this.waiting = false;
     this.paused = false;
     /** How long the frame clock has been stopped for, altogether. */
     this.held = 0;
@@ -200,15 +232,22 @@ class Game {
     this.frames = 0;
     this.fpsAt = 0;
     this.fps = 0;
+    /** When the camera was last of any use to somebody. */
+    this.usedAt = 0;
     /** Counts on end that were short of pictures, and whether that is the heat. */
     this.late = 0;
     this.hot = false;
 
     /** What the match has to say to whatever is running it. */
-    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {} };
+    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {}, call: () => {} };
 
     this._bind();
     this.world.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+  /** There is a gun, and it fires: in a match, or while waiting for one. */
+  get armed() {
+    return this.playing || this.waiting;
   }
 
   /** The frame clock, now. */
@@ -240,7 +279,11 @@ class Game {
       this.countRivals();
       this.on.room();
       if (!this.playing || p.id === this.net.id) return;
-      if (p.playing && !was?.playing) this.hud.killfeed(`${p.name} entrou`);
+      if (p.playing && !was?.playing) {
+        this.hud.killfeed(`${p.name} entrou`);
+        // It happens by itself, and sooner if somebody has been told.
+        if (!p.signed && this.tracker.knows) this.hud.hint(`Mire em ${p.name} para gravar`, 5000);
+      }
       else if (!p.playing && was?.playing) this.hud.killfeed(`${p.name} saiu`);
     };
 
@@ -300,10 +343,12 @@ class Game {
     };
 
     // The server discarded a shot. Say why — silence here reads as a bug.
+    n.call = (m) => this.on.call(m);
+    n.signs = (signs, others) => this.who.known(signs, others);
+
     n.nohit = (m) => {
       const why = {
         down: 'Já está no chão',
-        alone: 'Ainda não tem mais ninguém no duelo',
         spawn: 'Acabou de voltar: espere um instante',
         reloading: 'Recarregando',
         far: 'Longe demais para a motosserra',
@@ -314,6 +359,9 @@ class Game {
     // A reconnect gives us a fresh life along with the old score. Adopt it, or
     // a player who dropped while down stays down forever.
     n.welcome = (m) => {
+      // Everybody has a new number, and until then they were who they were: a
+      // second duel with the same people starts out knowing them.
+      this.who.forget();
       this.countRivals();
       this.on.room();
       if (!this.playing) return;
@@ -337,7 +385,7 @@ class Game {
       this.world.resize();
       drawAgain();
       this.sfx.wake();
-      if (this.playing) this.stayAwake();
+      if (this.armed) this.stayAwake();
     });
     // And if it takes a finger to have the sound back, the next one will do.
     for (const lifted of ['pointerup', 'click']) {
@@ -363,6 +411,7 @@ class Game {
   async open() {
     this.sfx.unlock();
     const gyro = this.look.hasSensor || this.look.enableGyro();
+    this.rouse(this.last, true);
     if (!this.feed.active) {
       if (!await this.feed.start()) throw new Error(this.feed.error || 'Não consegui abrir a câmera');
       const v = this.feed.el;
@@ -382,10 +431,9 @@ class Game {
     document.body.classList.toggle('no-gyro', !this.turns);
   }
 
-  /** Into a match. The camera is open by now, and so is the line, if any. */
-  async play({ mode, weapon }) {
+  /** Everything a match is made of. Asked for twice, it is there already. */
+  async prepare({ mode, weapon }) {
     this.mode = mode;
-    this.gun = GUNS[weapon];
     // Started here and collected at the bottom: the sounds of a weapon take
     // longer than its pictures, and nothing should wait long for them.
     const sounds = this.loadWeaponSfx(weapon);
@@ -395,32 +443,16 @@ class Game {
     else wanted.push(this.curtain.load());
     await Promise.all(wanted.map((w) => w.catch((e) => console.error(e))));
     await Promise.race([sounds, new Promise((done) => { setTimeout(done, 700); })]);
+  }
 
-    this.late = 0;
-    this.hot = false;
-    this.hp = P.maxHp;
-    this.alive = true;
-    this.ammo = this.gun.mag;
-    this.reloading = false;
-    this.wantReload = false;
-    this.nextShotAt = 0;
-    this.burst = 0;
-    this.refire = 0;
-    this.aim = null;
-    this.foe = null;
-    this.kills = 0;
-    this.crosshair.reset();
-    this.setHand(this.savedHand());
-
-    // Two controls do not apply to every weapon. A chainsaw has no
-    // magazine and nothing to sight down, and a button that is present but
-    // inert is worse than one that is not there: it reads as broken.
-    document.body.classList.toggle('no-reload', !!(this.gun.infiniteAmmo || this.gun.selfLoading));
-    document.body.classList.toggle('no-sights', !!DOOM_WEAPONS[weapon].noSights);
+  /** Into a match. The camera is open by now, and so is the line, if any. */
+  async play({ mode, weapon }) {
+    await this.prepare({ mode, weapon });
+    this.early(null);
+    this.arm(weapon);
 
     this.hud.reset(mode);
     this.hud.show(true);
-    this.paused = false;
     this.playing = true;
     this.input.rest(true);
     this.stayAwake();
@@ -436,12 +468,72 @@ class Game {
       this.net.enter(weapon);
       this.hud.setScore(this.net.players, this.net.id);
     }
-    // How to shoot, once, and only until they have.
-    if (!this.taught) {
-      this.hud.hint(this.turns
-        ? 'Toque em qualquer lugar para atirar'
-        : 'Arraste para mirar e toque em Fogo', 8000);
+    this.teach();
+  }
+
+  /** This weapon, full, in the hands of somebody who is well. */
+  arm(weapon) {
+    this.gun = GUNS[weapon];
+    this.late = 0;
+    this.hot = false;
+    this.hp = P.maxHp;
+    this.alive = true;
+    this.ammo = this.gun.mag;
+    this.reloading = false;
+    this.wantReload = false;
+    this.nextShotAt = 0;
+    this.burst = 0;
+    this.refire = 0;
+    this.aim = null;
+    this.foe = null;
+    this.kills = 0;
+    this.paused = false;
+    this.crosshair.reset();
+    this.setHand(this.savedHand());
+
+    // Two controls do not apply to every weapon. A chainsaw has no
+    // magazine and nothing to sight down, and a button that is present but
+    // inert is worse than one that is not there: it reads as broken.
+    document.body.classList.toggle('no-reload', !!(this.gun.infiniteAmmo || this.gun.selfLoading));
+    document.body.classList.toggle('no-sights', !!DOOM_WEAPONS[weapon].noSights);
+  }
+
+  /** How to shoot, once, and only until they have. */
+  teach() {
+    if (this.taught) return;
+    this.hud.hint(this.turns
+      ? 'Toque em qualquer lugar para atirar'
+      : 'Arraste para mirar e toque em Fogo', 8000);
+  }
+
+  /**
+   * Whoever comes in first waits for the others with the gun in hand. It
+   * fires, it loads and it sights, and none of it counts: nothing is told to
+   * the server and nobody is looked for in the camera.
+   *
+   * @param {string|null} weapon or null, when there is something else to do
+   */
+  async early(weapon) {
+    if (this.waitingWith === weapon) return;
+    this.waitingWith = weapon;
+    if (this.waiting) {
+      this.waiting = false;
+      this.input.setAiming(false);
+      this.input.rest(false);
+      this.bolts.clear();
+      this.hud.hint('');
+      this.hud.show(this.playing);
     }
+    if (!weapon) return;
+    await this.prepare({ mode: 'pvp', weapon });
+    // Somebody has turned up in the meantime, or they have gone back out.
+    if (this.waitingWith !== weapon) return;
+    this.arm(weapon);
+    this.hud.reset('pvp');
+    this.hud.show(true);
+    this.waiting = true;
+    this.input.rest(true);
+    this.teach();
   }
 
   /**
@@ -512,7 +604,8 @@ class Game {
   mind() {
     const rivals = this.net.rivals();
     const nobody = rivals.length > 0 && rivals.every((p) => p.alive === false);
-    this.tracker.rest(!this.playing || this.mode !== 'pvp' || !this.alive || this.paused || nobody || document.hidden);
+    const still = !this.playing || this.mode !== 'pvp' || !this.alive || this.paused || nobody;
+    this.tracker.rest(document.hidden || (this.looking ? !this.looking.scan : still));
   }
 
   /** Down, in the duel: the blood starts, and so does the clock. */
@@ -545,7 +638,87 @@ class Game {
   }
 
   countRivals() {
-    this.tracker.expect(this.net.rivals().length);
+    // Recording, two: whoever it is, and somebody who may be standing by them.
+    this.tracker.expect(this.looking ? 2 : this.net.rivals().length);
+  }
+
+  // ---------------------------------------------------------- who is who
+
+  /**
+   * The camera on, the crosshair up and nobody a target. It is how people are
+   * recorded before a duel, and somebody who is not playing in the middle of
+   * one: see `call` in flow.js.
+   *
+   * @param {object|null} looking null for the end of it. `scan` is the
+   *   recording there is to make, or null while there is none; `done` is told
+   *   what came of it, and `each` is called on every frame.
+   */
+  watch(looking) {
+    this.looking = looking;
+    this.aim = null;
+    this.crosshair.reset();
+    this.countRivals();
+    this.mind();
+    if (looking) this.stayAwake();
+  }
+
+  /** What it has just read, for whoever is being recorded. */
+  record(now) {
+    const { scan, done } = this.looking;
+    if (!scan) return;
+    const body = this.pointed();
+    const made = scan.feed(body, body && this.tallOf(body), now);
+    if (!made) return;
+    this.crosshair.hit(this.last, 'kill');
+    this.sfx.play('spawn');
+    navigator.vibrate?.([30, 40, 30]);
+    done(made);
+  }
+
+  /**
+   * Whom the phone is pointed at, to be recorded. It is not a shot: beside
+   * them will do, however far off they are, and with two of them there it is
+   * the one nearer the middle.
+   */
+  pointed() {
+    const t = this.tracker;
+    if (!t.people.length || t.age() > t.maxAge()) return null;
+    const { dx, dy } = this.aimDrift(t.poseAtRead);
+    const [x, y] = [stage.w / 2 - dx, stage.h / 2 - dy];
+    const off = ({ box }) => Math.abs(box.x + box.w / 2 - x);
+    return t.people
+      .filter(({ box }) => {
+        const slack = box.h * CONFIG.call.slack;
+        return x > box.x - slack && x < box.x + box.w + slack && y > box.y - slack && y < box.y + box.h + slack;
+      })
+      .sort((a, b) => off(a) - off(b))[0] || null;
+  }
+
+  /** The one player nobody has recorded, if there is just one of them. */
+  newcomer() {
+    if (!this.playing || !this.tracker.knows) return null;
+    const list = this.net.rivals().filter((p) => !this.who.has(p.id));
+    return list.length === 1 ? list[0] : null;
+  }
+
+  /**
+   * Whoever came in once it had started is recorded by being aimed at. By then
+   * everybody else is known, so somebody who is none of them, and is holding a
+   * phone up, can only be the one who is not.
+   */
+  recordLate(now) {
+    const late = this.newcomer();
+    if (!late) return;
+    const body = this.readAim()?.box;
+    const them = body?.who === late.id && body.arms === 'up' ? body : null;
+    const made = this.scan.feed(them, them && this.tallOf(them), now);
+    if (made) this.signed(late.id, made);
+  }
+
+  /** It goes to everybody. How tall they are only means anything from here. */
+  signed(of, made) {
+    if (made.tall) this.who.measured(made.top, made.tall);
+    this.net.sendSign(of, made);
   }
 
   async stayAwake() {
@@ -677,7 +850,7 @@ class Game {
     if (gun.infiniteAmmo || gun.selfLoading) return;
     if (!this.wantReload && this.ammo > 0) return;
     this.startReloadAnim(gun.reloadMs);
-    this.net.sendReload();
+    if (this.playing) this.net.sendReload();
   }
 
   startReloadAnim(ms) {
@@ -716,12 +889,21 @@ class Game {
     // the crosshair sits on the optical axis, so f*tan(delta) is the true
     // reprojection there.
     const d = this.aimDrift(t.poseAtRead);
+    const x = stage.w / 2 - d.dx;
+    const y = stage.h / 2 - d.dy;
     const hit = pickTarget(
-      t.people,
-      stage.w / 2 - d.dx,
-      stage.h / 2 - d.dy,
+      t.people.filter((body) => body.who !== null),
+      x,
+      y,
       !!this.aim,          // already locked on? then be slower to let go
     );
+    // Somebody who is not playing is in the way, and not something to see
+    // through: neither the player behind them nor the one just let go of is hit.
+    const other = strangerAt(t.people, x, y);
+    if (other && !(hit && hitBody(hit.box, x, y, 0) && nearestOf(hit.box, 1) < nearestOf(other, 1))) {
+      if (this.aim && this.aim.box.track !== other.track) this.aim = null;
+      return null;
+    }
     if (!hit) return null;
 
     // `aim` is already on somebody: see reachSlack.
@@ -761,6 +943,45 @@ class Game {
     const dYaw = clampRad(shortestAngle(pose.yaw, this.look.yaw));
     const dPitch = clampRad(this.prevPitch - pose.pitch);
     return { dx: f * Math.tan(dYaw), dy: -f * Math.tan(dPitch) };
+  }
+
+  /**
+   * Which way somebody in the picture faces, in compass degrees. Whoever is
+   * square on to the camera looks back along the line it sees them on.
+   */
+  facing(body) {
+    const ahead = this.look.headingAt(this.tracker.poseAtRead?.yaw ?? this.look.yaw);
+    const f = this.focalPx();
+    if (ahead === null || !f) return null;
+    const aside = Math.atan((body.shoulderMid.x - stage.w / 2) / f) * DEG;
+    return ahead + aside + 180 - body.turned;
+  }
+
+  /** Where somebody in the picture is, in metres from here as the room lies. */
+  placeOf(body) {
+    const f = this.focalPx();
+    const far = f ? nearestOf(body, f) : 0;
+    if (!(far > 0)) return null;
+    const way = Math.atan((body.shoulderMid.x - stage.w / 2) / f) - (this.tracker.poseAtRead?.yaw ?? this.look.yaw);
+    return { x: far * Math.sin(way), z: far * Math.cos(way) };
+  }
+
+  /**
+   * How tall somebody in the picture is, in heights of this phone off the
+   * ground, or null when it cannot be told.
+   *
+   * Somebody small and near is as large in a picture as somebody large and far.
+   * But the phone knows how far it is tipped, and so how far down it is looking
+   * at their feet: that is how far off they are, and the rest follows.
+   */
+  tallOf(body) {
+    const f = this.focalPx();
+    const tipped = this.tracker.poseAtRead?.pitch;
+    if (!body.ends || !f || !this.turns || tipped === undefined) return null;
+    const down = (y) => tipped + Math.atan((y - stage.h / 2) / f);
+    const feet = down(body.ends.feet);
+    if (feet < 0.13 || feet > 1.2) return null;
+    return 1 - Math.tan(down(body.ends.top)) / Math.tan(feet);
   }
 
   /** Focal length of what is on screen, in CSS pixels. */
@@ -1092,7 +1313,7 @@ class Game {
 
   drawCrosshair(now) {
     const { gun, weapon } = this;
-    const spread = this.playing && gun.pellets > 1
+    const spread = this.armed && gun.pellets > 1
       ? gun.spreadDeg * HALF_OF_SPREAD * (this.aimed ? CONFIG.ads.spreadMul : 1)
       : 0;
     this.crosshair.draw(weapon.ctx, {
@@ -1107,7 +1328,7 @@ class Game {
 
   /** How far through loading the weapon is, 0 to 1; 1 when it is not. */
   loading(now) {
-    if (!this.playing) return 1;
+    if (!this.armed) return 1;
     const { gun } = this;
     let left = 0;
     if (this.reloading) left = (this.reloadEndsAt - now) / this.reloadMs;
@@ -1165,6 +1386,7 @@ class Game {
     // The gun is told whether there is anything there to bite, because A_Saw
     // makes one noise in the air and another in somebody.
     this.weapon.fire(at, this.crosshair.locked);
+    this.usedAt = now;
     this.crosshair.kick(now);
     navigator.vibrate?.(14);
 
@@ -1173,13 +1395,22 @@ class Game {
       return;
     }
 
+    if (this.waiting) {
+      if (this.weapon.spec.projectile) this.launch(0);
+      return;
+    }
+
     if (aim) this.outThere(stage.w / 2, stage.h / 2, aim.distance || SOMEBODY_M, this.wound);
     else if (performance.now() - this.farAt < V.aimGraceMs) {
       this.hud.hint(this.ads.available && !this.ads.want ? 'Longe demais: aproxime a mira' : 'Longe demais', 1200);
-    } else this.tracker.doubt();
+    } else if (this.net.rivals().length) {
+      this.tracker.doubt();
+      this.who.doubt();
+    }
+    else if (this.tracker.people.length) this.hud.hint('Ainda não tem mais ninguém no duelo', 1200);
     if (this.weapon.spec.projectile) this.launch(aim ? aim.distance : 0);
     // The server decides whether this claim costs anybody health.
-    this.net.sendFire(!!aim, aim ? aim.zone : 'body', aim ? aim.distance : 0, this.aimed, aim?.box.turned);
+    this.net.sendFire(aim ? aim.box.who : null, aim ? aim.zone : 'body', aim ? aim.distance : 0, this.aimed);
   }
 
   // ---------------------------------------------------------------- frame
@@ -1210,13 +1441,22 @@ class Game {
     this.last = nowMs;
 
     this.matchCamera();
-    if (this.playing) this.matchFrame(nowMs, dt);
+    if (this.waiting) this.matchFrame(nowMs, dt);
+    else if (this.looking) this.watchFrame(nowMs, dt);
+    else if (this.playing) this.matchFrame(nowMs, dt);
     else this.idle(nowMs);
+  }
+
+  /** The camera takes it easy while nobody is using it, and is back at once. */
+  rouse(now, used) {
+    if (used) this.usedAt = now;
+    this.feed.ease(now - this.usedAt > EASE_AFTER_MS);
   }
 
   /** Between matches there is only what stands behind the screens. */
   idle(now) {
     this.onIdle?.(now);
+    this.rouse(now, false);
     const gate = this.scenery.gate?.();
     // The page's pixels in the stage's, whose bottom is the same as the view's.
     this.room.draw(gate && { ...gate, x: gate.x - view.x, y: gate.y - view.y + stage.h - view.h });
@@ -1225,13 +1465,30 @@ class Game {
     this.weapon.show();
   }
 
-  /** One frame of a match. */
-  matchFrame(nowMs, dt) {
+  /** One frame of recording somebody: where it points, and how far it has got. */
+  watchFrame(nowMs, dt) {
+    const { scan, each } = this.looking;
+    this.turn(dt);
+    this.rouse(nowMs, true);
+    // From the pause there is one in hand. It comes back with the match.
+    if (this.weapon.mode !== 'down') this.weapon.lower(nowMs);
+    this.updateAds(dt);
+    this.crosshair.locked = !!scan && !!this.pointed();
+    this.weapon.update(nowMs);
+    if (scan) this.crosshair.draw(this.weapon.ctx, {
+      now: nowMs, u: this.dot, cone: 0, ready: true, loading: 1, mid: this.weapon.mid, record: scan ? scan.done : null,
+    });
+    this.weapon.show();
+    each?.(nowMs);
+  }
+
+  /** Which way the phone points now, and how fast it is turning. */
+  turn(dt) {
     this.look.update();
     const cam = this.world.camera;
     cam.quaternion.copy(this.look.quaternion);
-    // Now, and not when the scene is drawn at the end: everything below asks
-    // what is under the crosshair, and was getting last frame's answer.
+    // Now, and not when the scene is drawn at the end: everything after this
+    // asks what is under the crosshair, and was getting last frame's answer.
     cam.updateMatrixWorld();
 
     const yaw = this.look.yaw;
@@ -1244,6 +1501,12 @@ class Game {
     const smooth = 1 - Math.exp(-dt / TURN_TAU);
     this.turnYaw += (rawYaw - this.turnYaw) * smooth;
     this.turnPitch += (rawPitch - this.turnPitch) * smooth;
+  }
+
+  /** One frame of a match. */
+  matchFrame(nowMs, dt) {
+    this.turn(dt);
+    const cam = this.world.camera;
 
     // Detection is probabilistic: a body the camera had a moment ago can vanish
     // for a single read and come straight back. Zeroing the aim on that frame
@@ -1308,9 +1571,11 @@ class Game {
 
     if (nowMs - this.lastHeadingAt >= 1000 / CONFIG.net.inputHz) {
       this.lastHeadingAt = nowMs;
-      if (this.mode === 'pvp') {
+      if (this.waiting) this.rouse(nowMs, this.input.firing || this.ads.want || Math.hypot(this.turnYaw, this.turnPitch) > IDLE_TURN);
+      else if (this.mode === 'pvp') {
+        this.rouse(nowMs, true);
         this.mind();
-        if (typeof this.look.heading === 'number') this.net.sendHeading(this.look.heading);
+        this.net.sendHeading(this.look.heading, -this.prevPitch * DEG);
         this.hud.setScore(this.net.players, this.net.id);
       }
     }

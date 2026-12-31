@@ -16,6 +16,8 @@ const Q_SCREEN = new Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2); // -90deg ab
 const DRAG_SENS = 0.0042;
 const POINTER_SENS = 0.0022;
 const MAX_PITCH = MathUtils.degToRad(88);
+/** How long the compass takes to bring the bearing round. */
+const NORTH_MS = 5000;
 
 export class Look {
   constructor() {
@@ -40,6 +42,8 @@ export class Look {
     // several people was hit; nothing about aiming depends on it, which is just
     // as well because magnetic north drifts indoors.
     this._compass = null;
+    /** What to take the yaw from to have a bearing. See `_findNorth`. */
+    this._north = null;
 
     this._euler = new Euler();
     this._raw = new Quaternion();
@@ -60,8 +64,32 @@ export class Look {
    * people in one room would have had three different norths.
    */
   get heading() {
-    if (this._compass === null) return null;
-    return (this._compass + this._screen * MathUtils.RAD2DEG + 360) % 360;
+    return this._north === null ? null : this.headingAt(this.yaw);
+  }
+
+  /** The bearing the camera had when its yaw was this. */
+  headingAt(yaw) {
+    if (this._north === null) return null;
+    return (((this._north - yaw * MathUtils.RAD2DEG) % 360) + 360) % 360;
+  }
+
+  /**
+   * The compass knows where north is and jumps about; the gyroscope turns
+   * smoothly and does not know. So the turning is the gyroscope's, and the
+   * compass only pulls it round, slowly.
+   */
+  _findNorth() {
+    if (this._compass === null) return;
+    const says = this._compass + this._screen * MathUtils.RAD2DEG + this.yaw * MathUtils.RAD2DEG;
+    if (this._north === null) {
+      this._north = says;
+      this._northAt = performance.now();
+      return;
+    }
+    const now = performance.now();
+    const off = ((((says - this._north) % 360) + 540) % 360) - 180;
+    this._north += off * (1 - Math.exp((this._northAt - now) / NORTH_MS));
+    this._northAt = now;
   }
 
   // ------------------------------------------------------------- sensors
@@ -173,6 +201,7 @@ export class Look {
 
     if (this.smoothing > 0) this.quaternion.slerp(this._raw, 1 - this.smoothing);
     else this.quaternion.copy(this._raw);
+    this._findNorth();
   }
 
   /**
@@ -195,6 +224,7 @@ export class Look {
     this.update();
     const delta = targetYaw - this.yaw;
     this.yawOffset += delta;
+    if (this._north !== null) this._north += delta * MathUtils.RAD2DEG;
     this.update();
   }
 

@@ -1,17 +1,20 @@
 // What follows what.
 //
 //   home ─ Invasão ─ weapon ─ match ─ how it went
-//        └ Duelo ─ the room, with everybody who has turned up ─ match ─ ranking
+//        └ Duelo ─ the room, with everybody who has turned up ─ who is who
+//                                                    ranking ─ match ─┘
 //
 // Nobody types a name to shoot monsters, and nobody picks a mode twice. The
 // camera is asked for by the last button and not before, so backing out costs
 // nothing; the duel's room is the only screen that talks to anybody else.
 
 import { CONFIG } from '/shared/config.js';
+import { STAGE } from '/shared/protocol.js';
 import { offerFullScreen } from './fullscreen.js';
 import { picture } from './ink.js';
 import { ranked } from './hud.js';
 import { keep, kept } from './saved.js';
+import { Scan } from './scan.js';
 import { Screens } from './screens.js';
 import { withArticle } from './stats.js';
 import { onView, view } from './view.js';
@@ -24,6 +27,11 @@ import { onView, view } from './view.js';
 const SHOT_MS = 480;
 /** The longest anybody waits at the door for the reader of people. */
 const READER_MS = 25000;
+/** And for the part of it that tells them apart, before doing without. */
+const KNOWS_MS = 8000;
+/** Where there was only a trigger there are buttons all of a sudden. This long
+ *  after that, a finger on one of them was still shooting. */
+const STRAY_MS = 700;
 
 /** What of the photograph has to stay in sight, upright and lying down. */
 const FOCUS = { tall: { x: 0.2, y: 0.56 }, wide: { x: 0.56, y: 0.66 } };
@@ -41,6 +49,15 @@ export class Flow {
     this.mode = 'pve';
     /** Where the weapon screen goes back to. */
     this.from = 'home';
+    /** How the call is going, as last heard, and when that was. */
+    this.told = null;
+    this.toldAt = 0;
+    /** Whom this phone is recording: a player, 0 for somebody who is not
+     *  playing, or null. */
+    this.whom = null;
+    this.whomAt = 0;
+    /** When the gun they were waiting with was last put away. */
+    this.armedAt = -Infinity;
 
     const { on } = this.screens;
     on.home = (mode) => this.pick(mode);
@@ -55,11 +72,17 @@ export class Flow {
     on.again = () => this.play('end-again');
     on.changeGun = () => this.guns(this.mode === 'pvp' ? 'lobby' : 'home');
     on.out = () => this.home();
+    const meant = (fn) => () => { if (performance.now() - this.armedAt > STRAY_MS) fn(); };
+    on.skip = meant(() => this.skip());
+    on.start = () => game.net.sendStart();
+    on.record = meant(() => game.net.sendAgain());
+    on.guest = meant(() => this.guest());
 
     game.on.pause = (mode) => this.paused(mode);
     game.on.over = (result) => this.over(result);
     game.on.room = () => this.roomChanged();
     game.on.trouble = (text) => this.screens.trouble(text);
+    game.on.call = (m) => this.called(m);
     game.onIdle = (now) => this.screens.update(now);
   }
 
@@ -142,7 +165,15 @@ export class Flow {
   }
 
   back() {
-    if (this.screens.now === 'guns' && this.from === 'lobby') this.lobby();
+    if (this.screens.now === 'call') {
+      if (this.whom === 0) this.skip();
+      else {
+        this.game.net.leave();
+        this.disarm();
+        this.game.watch(null);
+        this.lobby();
+      }
+    } else if (this.screens.now === 'guns' && this.from === 'lobby') this.lobby();
     else this.home();
   }
 
@@ -209,9 +240,185 @@ export class Flow {
   }
 
   roomChanged() {
+    if (this.screens.now === 'call' && this.whom === null) this.drawCall();
     if (this.screens.now !== 'lobby') return;
     const { net } = this.game;
     this.screens.setRoom(net.connected && net.id ? net.players : null, net.id, CONFIG.player.maxPlayers);
+  }
+
+  // ------------------------------------------------------------ who is who
+
+  /**
+   * The camera is on. Everybody is recorded by one of the others, and then it
+   * starts for all of them at once: who points at whom, and when it starts, is
+   * up to the server.
+   */
+  call() {
+    const { game, screens } = this;
+    this.told = null;
+    game.behind(null);
+    screens.show('call');
+    this.point(null);
+    this.drawCall();
+    game.net.call();
+    // Three seconds is long enough to count and too short to load anything.
+    game.prepare({ mode: 'pvp', weapon: this.weapon });
+  }
+
+  called(m) {
+    if (this.screens.now !== 'call' || this.game.playing) return;
+    this.told = m;
+    this.toldAt = performance.now();
+    if (m.stage === STAGE.GO) {
+      this.go();
+      return;
+    }
+    // Somebody who is not playing first, if that is what it is on.
+    if (this.whom !== 0) this.point(m.stage === STAGE.SIGN && m.aim ? m.aim : null);
+    if (this.whom === null) this.drawCall();
+  }
+
+  async go() {
+    const { game, screens } = this;
+    this.whom = null;
+    await game.play({ mode: 'pvp', weapon: this.weapon });
+    game.watch(null);
+    screens.show(null);
+  }
+
+  /** @param {number|null} whom see `whom` */
+  point(whom) {
+    const { game, screens } = this;
+    if (whom === null || whom !== this.whom || !game.looking) {
+      this.whom = whom;
+      this.whomAt = performance.now();
+      game.watch({
+        scan: whom === null ? null : new Scan(),
+        done: (made) => this.recorded(made),
+        each: () => this.watching(),
+      });
+    }
+    if (whom === null) return;
+    this.disarm();
+    const name = whom ? game.net.players.get(whom)?.name || '' : 'quem não joga';
+    screens.setAsk(name, whom ? 'Pular' : 'Cancelar');
+    this.watching();
+  }
+
+  /**
+   * Nothing to do but wait, and it may be minutes. The gun comes up and works,
+   * and what it is waiting for is one line at the top: whom to point at will be
+   * in that same place.
+   *
+   * @param {string} go there are enough to start without the rest
+   */
+  wait(what, go = '') {
+    this.screens.setEarly(what, go);
+    this.game.early(this.weapon);
+  }
+
+  disarm() {
+    if (this.game.waiting) this.armedAt = performance.now();
+    this.game.early(null);
+  }
+
+  /** On every frame of it: what is in the way, or how long is left. */
+  watching() {
+    const { game, screens, told } = this;
+    const now = performance.now();
+    if (this.whom === null) {
+      if (told?.stage === STAGE.COUNT) screens.setCount(Math.max(1, Math.ceil((told.in - (now - this.toldAt)) / 1000)));
+      return;
+    }
+    // Shot down with the back turned.
+    if (game.playing && !game.alive) {
+      this.unguest();
+      return;
+    }
+    const { scan } = game.looking;
+    screens.setHint(!game.tracker.knows ? 'Quase pronto…'
+      : !game.crosshair.locked ? 'Mire no corpo'
+        : scan.lacks === 'feet' ? 'Afaste até ver os pés' : 'Segure aí');
+    // A phone that cannot do it is not going to in the next minute either.
+    if (!game.tracker.knows && now - this.whomAt > KNOWS_MS) this.skip();
+  }
+
+  recorded(made) {
+    const { whom } = this;
+    this.game.signed(whom, made);
+    if (whom === 0) this.unguest();
+    else {
+      this.point(null);
+      this.drawCall();
+    }
+  }
+
+  skip() {
+    if (this.whom === 0) this.unguest();
+    else if (this.whom) this.game.net.sendSkip(this.whom);
+  }
+
+  /** Somebody about who is not playing. From the call, or in mid match. */
+  guest() {
+    if (!this.game.playing) this.game.net.sendBusy(true);
+    this.screens.show('call');
+    this.point(0);
+  }
+
+  unguest() {
+    const { game, screens } = this;
+    this.whom = null;
+    if (game.playing) {
+      game.watch(null);
+      screens.show(null);
+      game.resume();
+      return;
+    }
+    game.net.sendBusy(false);
+    this.point(null);
+    this.drawCall();
+  }
+
+  /** Nobody to point at: who there is, and what it is waiting for. */
+  drawCall() {
+    const { told, screens, game: { net } } = this;
+    if (!net.connected || !net.id) {
+      this.wait('Procurando a sala');
+      return;
+    }
+    const all = [...net.players.values()].sort((a, b) => a.slot - b.slot);
+    const missing = all.filter((p) => p.calling && !p.signed);
+    const late = all.filter((p) => !p.calling);
+    // Two fit in the title. More than that are counted there, and listed.
+    const who = (some) => (some.length > 2 ? `${some.length} pessoas` : some.map((p) => p.name).join(' e '));
+    const list = (some) => (some.length > 2 ? some.map((p) => p.name) : []);
+
+    if (all.length < 2) {
+      this.wait('Esperando alguém');
+      return;
+    }
+    if (late.length && (!told || told.stage === STAGE.WAIT)) {
+      const both = who(late);
+      this.wait(
+        late.length < 2 ? `Falta ${both} entrar` : `Faltam ${both.length > 16 ? `${late.length} pessoas` : both}`,
+        all.length - late.length > 1 ? 'Começar já' : '',
+      );
+      return;
+    }
+    this.disarm();
+    if (told?.stage === STAGE.COUNT) this.watching();
+    else if (told?.stage === STAGE.ALIKE) {
+      screens.setWait({
+        title: `${who(told.alike.map((id) => net.players.get(id)))} estão parecidos`,
+        note: 'Troquem uma camisa ou coloquem um boné e gravem de novo.',
+        go: 'Começar assim',
+        again: true,
+      });
+    } else if (told?.stage === STAGE.SIGN && missing.some((p) => p.id === net.id)) {
+      screens.setWait({ title: 'Falta gravar você', note: 'Fique à vista: alguém vai apontar para você.' });
+    } else if (told?.stage === STAGE.SIGN) {
+      screens.setWait({ title: `Falta gravar ${who(missing)}`, names: list(missing) });
+    } else screens.setWait({ title: 'Quase lá', note: 'Alguém está gravando quem não joga.' });
   }
 
   // --------------------------------------------------------------- the match
@@ -240,6 +447,10 @@ export class Flow {
       // Changed their mind on the way in.
       if (screens.now !== from) return;
       if (!able) throw new Error(game.tracker.why);
+      if (this.mode === 'pvp') {
+        this.call();
+        return;
+      }
       await game.play({ mode: this.mode, weapon: this.weapon });
       screens.show(null);
     } catch (err) {
@@ -251,7 +462,7 @@ export class Flow {
 
   paused(mode) {
     const { game, screens } = this;
-    screens.setPause(mode);
+    screens.setPause(mode, game.tracker.knows);
     if (mode === 'pvp') {
       screens.setRanking('pause-score', [...game.net.players.values()].filter((p) => p.playing), game.net.id);
     }

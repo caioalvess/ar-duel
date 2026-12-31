@@ -131,7 +131,25 @@ export function buildBody(lm) {
   if (!capsules.length && !head) return null;
 
   const box = boundsOf(capsules, head);
-  return { capsules, head, scale, box, shoulderMid, turned: turnOf(lm, scale, shoulderMid) };
+  const turned = turnOf(lm, scale, shoulderMid);
+  return {
+    capsules, head, scale, box, shoulderMid, turned,
+    arms: armsOf(lm, shoulderMid, hipMid, turned),
+    ends: endsOf(lm, shoulderMid, hipMid),
+  };
+}
+
+/**
+ * How high in the picture their ears and their ankles are, which is enough to
+ * tell how tall they are. Null when either is out of it, or when they are
+ * crouching: that is not somebody shorter.
+ */
+function endsOf(lm, shoulderMid, hipMid) {
+  const sure = (...at) => at.every((i) => lm[i].v > 0.5);
+  if (!hipMid || !sure(EAR_L, EAR_R, ANKLE_L, ANKLE_R)) return null;
+  const top = mid(lm[EAR_L], lm[EAR_R]).y;
+  const feet = mid(lm[ANKLE_L], lm[ANKLE_R]).y;
+  return feet - hipMid.y > (hipMid.y - shoulderMid.y) * 1.35 ? { top, feet } : null;
 }
 
 /**
@@ -148,6 +166,30 @@ function turnOf(lm, scale, shoulderMid) {
   const across = Math.max(-1, Math.min(1, (lm[SHOULDER_L].x - lm[SHOULDER_R].x) / scale));
   const side = lm[NOSE].x < shoulderMid.x ? -1 : 1;
   return (side * Math.acos(across) * 180) / Math.PI;
+}
+
+/**
+ * How they hold their arms: 'up' with a hand in front of the chest or higher,
+ * as whoever aims a phone does, 'down' with them hanging, 'between', or null
+ * when it cannot be told.
+ *
+ * Heights go along the trunk, 0 at the hips and 1 at the shoulders. From
+ * behind, a hand in front of the chest is hidden and only the idle one shows,
+ * so there one arm hanging says nothing.
+ */
+function armsOf(lm, shoulderMid, hipMid, turned) {
+  if (!hipMid) return null;
+  const tx = shoulderMid.x - hipMid.x;
+  const ty = shoulderMid.y - hipMid.y;
+  const long = tx * tx + ty * ty;
+  const height = (p) => ((p.x - hipMid.x) * tx + (p.y - hipMid.y) * ty) / long;
+  const arms = [[ELBOW_L, WRIST_L], [ELBOW_R, WRIST_R]]
+    .filter(([, w]) => seen(lm[w]))
+    .map(([e, w]) => ({ hand: height(lm[w]), elbow: height(lm[e]) }));
+  if (arms.some((a) => a.hand > 0.4 && a.hand > a.elbow - 0.12)) return 'up';
+  if (!arms.length || (arms.length < 2 && Math.abs(turned) > 110)) return null;
+  // Hanging, and not bent at the waist: that is a phone held low.
+  return arms.every((a) => a.hand < 0.25 && a.elbow - a.hand > 0.3) ? 'down' : 'between';
 }
 
 function boundsOf(capsules, head) {

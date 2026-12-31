@@ -19,6 +19,9 @@ const CONSTRAINTS = {
   },
 };
 
+/** Pictures a second while it is on and nobody is looking through it. */
+const EASY_RATE = 10;
+
 const FALLBACK = {
   audio: false,
   video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -55,6 +58,9 @@ export class CameraFeed {
      */
     this.zoom = { supported: false, min: 1, max: 1, step: 0, base: 1, raw: 1, factor: 1 };
     this.track = null;
+    /** Is it going slowly? And is it one that had better not? See `ease`. */
+    this.eased = false;
+    this.steady = false;
   }
 
   async start() {
@@ -112,6 +118,7 @@ export class CameraFeed {
     }
 
     this.active = true;
+    this.eased = false;
     return true;
   }
 
@@ -169,6 +176,35 @@ export class CameraFeed {
   }
 
   /**
+   * Fewer pictures while nobody needs them, and all of them again after that.
+   *
+   * It cannot be turned off between matches: an iPhone that has had it off for
+   * a minute asks for permission again. So it stayed on, thirty times a second,
+   * behind a menu or in the hand of somebody waiting for the others. One phone
+   * stood like that for five minutes before its first duel, and came into it
+   * warm. A camera that will not go slower goes on as it was.
+   */
+  async ease(on) {
+    if (!this.active || this.eased === on || this._easing || (on && this.steady)) return;
+    this._easing = true;
+    const rate = on ? EASY_RATE : CONSTRAINTS.video.frameRate.max;
+    try {
+      await this.track.applyConstraints({
+        ...CONSTRAINTS.video,
+        frameRate: { ideal: rate, max: rate },
+        ...(this.zoom.supported && { advanced: [{ zoom: this.zoom.raw }] }),
+      });
+      this.eased = on;
+    } catch {
+      // It would not slow down, and is not asked again. Or it would not come
+      // back, and is, until it does: there is a match to be played with it.
+      if (on) this.steady = true;
+      else await new Promise((done) => { setTimeout(done, 300); });
+    }
+    this._easing = false;
+  }
+
+  /**
    * Back to the picture this camera started with, if it has come down to a
    * thumbnail.
    *
@@ -181,6 +217,9 @@ export class CameraFeed {
     const small = () => el.videoWidth * el.videoHeight < (this.width * this.height) / 4;
     if (!this.active || this._sharpening || !small()) return;
     this._sharpening = true;
+    // Perhaps that is what came of slowing it down.
+    if (this.eased) this.steady = true;
+    this.eased = false;
     try {
       await this.track.applyConstraints(CONSTRAINTS.video);
       await new Promise((done) => { setTimeout(done, 1000); });

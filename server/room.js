@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CONFIG } from '../shared/config.js';
-import { C2S, S2C, FLAG, REPLACED } from '../shared/protocol.js';
+import { C2S, S2C, FLAG, REPLACED, STAGE } from '../shared/protocol.js';
 
 const P = CONFIG.player;
 const GUNS = CONFIG.weapons;
@@ -10,6 +10,23 @@ const TIC_MS = 1000 / 35;
 
 /** The weapon a player carries, with DOOM's numbers. */
 const gunOf = (p) => GUNS[p.weapon] || GUNS.pistol;
+
+/** 512 numbers of a byte each, as text: what a phone makes of somebody. */
+const isPrint = (s) => typeof s === 'string' && /^[A-Za-z0-9+/]{683}=$/.test(s);
+const numbers = (s) => new Int8Array(Uint8Array.from(Buffer.from(s, 'base64')).buffer);
+
+/** How alike two people are, 1 for the same picture twice. */
+function likeness(a, b) {
+  const kind = a.whole && b.whole ? 'whole' : 'top';
+  const [p, q] = [numbers(a[kind]), numbers(b[kind])];
+  let [pq, pp, qq] = [0, 0, 0];
+  for (let i = 0; i < p.length; i++) {
+    pq += p[i] * q[i];
+    pp += p[i] * p[i];
+    qq += q[i] * q[i];
+  }
+  return pq / Math.sqrt(pp * qq || 1);
+}
 
 /**
  * One projectile's worth of damage, on whichever table this weapon rolls.
@@ -86,6 +103,17 @@ export class Room {
     this.bySlot = new Map();
     /** The scores of whoever lost the line in the middle of a match, by key. */
     this.away = new Map();
+    /** What each of them looks like, by key, for as long as there is anybody
+     *  here: whoever comes back is known already. See the call, below. */
+    this.signs = new Map();
+    /** Whoever is going in without that, by key. */
+    this.skipped = new Set();
+    /** And what the people about who are not playing look like. */
+    this.others = [];
+    this.emptyAt = 0;
+    /** Somebody has said to start with whoever there is. */
+    this.pressed = false;
+    this.startsAt = 0;
     this.timer = setInterval(() => this.step(), TICK_MS);
     this.pingTimer = setInterval(() => this.sendPings(), 1000);
   }
@@ -99,6 +127,7 @@ export class Room {
   /** @param {string} [key] the one this phone was given last time */
   add(ws, key) {
     const back = this.takeBack(key);
+    if (!this.size && Date.now() > this.emptyAt + P.keepMs) this.forgetLooks();
     const id = nextId++;
     const slot = back && !this.bySlot.has(back.slot) ? back.slot : this.freeSlot();
     const p = {
@@ -109,6 +138,10 @@ export class Room {
       name: nameFor(slot),
       /** In the match, and not only in the room. */
       playing: false,
+      /** In the call, whom they are recording, and whether to wait for them. */
+      calling: false,
+      aim: 0,
+      busy: false,
       hp: P.maxHp,
       alive: true,
       weapon: 'pistol',
@@ -122,10 +155,16 @@ export class Room {
       /** Going in before this does not start the score again. */
       keptUntil: back ? back.until : 0,
       rtt: 80,
-      heading: null,        // compass degrees, for the damage direction cue
+      heading: null,        // which way the phone points, in compass degrees
+      tilt: null,           // and how far up, in degrees
     };
     this.players.set(id, p);
     this.bySlot.set(slot, p);
+    if (this.signs.has(key)) {
+      this.signs.set(p.key, this.signs.get(key));
+      this.signs.delete(key);
+    }
+    if (this.skipped.delete(key)) this.skipped.add(p.key);
 
     this.send(p, {
       t: S2C.WELCOME,
@@ -137,6 +176,8 @@ export class Room {
       players: [...this.players.values()].map((o) => this.pub(o)),
     });
     this.broadcast({ t: S2C.PLAYER, player: this.pub(p) }, p.id);
+    if (this.signs.size || this.others.length) this.tellSigns();
+    this.deal();
     return p;
   }
 
@@ -194,15 +235,19 @@ export class Room {
     p.keptUntil = 0;
     p.invulnUntil = now + P.graceMs;
     p.playing = true;
+    p.calling = false;
     this.tellAmmo(p);
     this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
+    this.deal();
   }
 
   /** Out of the match. Still in the room, so going back in is one press. */
   leave(p) {
-    if (!p.playing) return;
+    if (!p.playing && !p.calling) return;
     p.playing = false;
+    p.calling = false;
     this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
+    this.deal();
   }
 
   /** @returns {boolean} whether they were still here */
@@ -214,6 +259,8 @@ export class Room {
     const until = p.playing ? Date.now() + P.keepMs : p.keptUntil;
     if (until > Date.now()) this.away.set(p.key, { slot: p.slot, kills: p.kills, deaths: p.deaths, until });
     this.broadcast({ t: S2C.LEFT, id });
+    if (!this.size) this.emptyAt = Date.now();
+    this.deal();
     return true;
   }
 
@@ -229,6 +276,8 @@ export class Room {
       name: p.name,
       slot: p.slot,
       playing: p.playing,
+      calling: p.calling,
+      signed: this.signs.has(p.key),
       hp: p.hp,
       kills: p.kills,
       deaths: p.deaths,
@@ -253,8 +302,28 @@ export class Room {
       case C2S.LEAVE:
         this.leave(p);
         break;
+      case C2S.CALL:
+        this.call(p);
+        break;
+      case C2S.SIGN:
+        this.sign(p, msg);
+        break;
+      case C2S.SKIP:
+        this.skip(p, msg.of);
+        break;
+      case C2S.START:
+        if (p.calling) { this.pressed = true; this.deal(); }
+        break;
+      case C2S.AGAIN:
+        this.again(p);
+        break;
+      case C2S.BUSY:
+        p.busy = !!msg.on;
+        this.deal();
+        break;
       case C2S.INPUT:
         if (Number.isFinite(msg.h)) p.heading = ((msg.h % 360) + 360) % 360;
+        if (Number.isFinite(msg.u)) p.tilt = Math.max(-90, Math.min(90, msg.u));
         break;
       case C2S.FIRE:
         this.onFire(p, msg);
@@ -284,41 +353,6 @@ export class Room {
   /** Everybody else in the match, standing or not. */
   rivals(p) {
     return [...this.players.values()].filter((o) => o.id !== p.id && o.playing);
-  }
-
-  /**
-   * Who just got shot.
-   *
-   * The camera can tell that a person is in the crosshair, but not which
-   * person — faces and bodies are not labelled. With one opponent standing
-   * there is nothing to decide. With more, the compass decides: a phone is
-   * held in front of whoever is holding it, so the way a phone points is the
-   * way its player is facing, and the camera that fired saw which way the
-   * body in front of it was facing.
-   *
-   * `turned` is that, in degrees: 0 for square on to the shooter, 180 for the
-   * back. It used to be taken as 0 always, which was right for somebody
-   * shooting back and wrong for everybody else — with three in the room, hit
-   * the one with their back to you and it was the one facing you who fell.
-   */
-  pickVictim(shooter, turned = 0) {
-    const alive = this.rivals(shooter).filter((o) => o.alive);
-    if (alive.length <= 1) return alive[0] || null;
-    if (typeof shooter.heading !== 'number') return alive[0];
-
-    // The shooter looks along H; someone facing them looks along H + 180.
-    const want = (((shooter.heading + 180 - turned) % 360) + 360) % 360;
-    let best = alive[0];
-    let bestOff = Infinity;
-    for (const o of alive) {
-      if (typeof o.heading !== 'number') continue;
-      const off = Math.abs(((o.heading - want + 540) % 360) - 180);
-      if (off < bestOff) {
-        bestOff = off;
-        best = o;
-      }
-    }
-    return best;
   }
 
   /**
@@ -363,7 +397,7 @@ export class Room {
   }
 
   /**
-   * A shot. `msg.hit` says the shooter's camera had a person in the crosshair
+   * A shot. `msg.v` says which player the shooter's camera had in the crosshair
    * and `msg.z` which part of them. Everything that costs health is decided
    * here, not on the phone that claimed it.
    */
@@ -395,11 +429,13 @@ export class Room {
       this.tellAmmo(p);
     }
 
-    if (!msg.hit) return;          // the camera had nobody under the crosshair
+    // The camera had nobody under the crosshair, or nobody who is playing.
+    if (!msg.v) return;
 
-    const target = this.pickVictim(p, Number.isFinite(msg.f) ? msg.f : 0);
-    if (!target) {
-      this.send(p, { t: S2C.NOHIT, why: this.rivals(p).length ? 'down' : 'alone' });
+    const target = this.rivals(p).find((o) => o.id === msg.v);
+    if (!target) return;
+    if (!target.alive) {
+      this.send(p, { t: S2C.NOHIT, why: 'down' });
       return;
     }
     if (now < target.invulnUntil) {
@@ -465,6 +501,157 @@ export class Room {
     }
   }
 
+  // ------------------------------------------------------------- the call
+
+  /**
+   * Everybody is recorded by somebody else, before anybody is a target.
+   *
+   * A camera sees people and not names, and guessing whose is whose in the
+   * middle of a match took a while and was wrong now and then. A look at each
+   * of them first settles it. Each phone records one person, all of them at the
+   * same time, and what it makes of them goes to the others.
+   */
+  call(p) {
+    if (p.playing) return;
+    p.calling = true;
+    p.aim = 0;
+    p.busy = false;
+    this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
+    this.deal();
+  }
+
+  /** Nothing more to do about them: recorded, or let in without it. */
+  settled(p) {
+    return this.signs.has(p.key) || this.skipped.has(p.key);
+  }
+
+  /**
+   * Who records whom, and how far it has got. Worked out from scratch every
+   * time something changes, so that somebody who comes late, or walks out, or
+   * loses the line, leaves nobody waiting for them.
+   */
+  deal() {
+    const here = [...this.players.values()].filter((p) => p.calling).sort((a, b) => a.slot - b.slot);
+    if (!here.length) {
+      this.pressed = false;
+      this.count(false);
+      return;
+    }
+    // It has started without them: straight in.
+    if ([...this.players.values()].some((p) => p.playing)) {
+      this.go(here);
+      return;
+    }
+
+    for (const p of here) {
+      const who = this.players.get(p.aim);
+      if (!who?.calling || this.settled(who)) p.aim = 0;
+    }
+    // The next one along who has nobody on them. With everybody free that is a
+    // ring, and with two of them it is each other.
+    const taken = new Set(here.map((p) => p.aim));
+    here.forEach((p, i) => {
+      if (p.aim) return;
+      const next = [...here.slice(i + 1), ...here.slice(0, i)].find((o) => !this.settled(o) && !taken.has(o.id));
+      if (!next) return;
+      p.aim = next.id;
+      taken.add(next.id);
+    });
+
+    const alike = this.pressed ? null : this.alike(here);
+    const late = !this.pressed && [...this.players.values()].some((p) => !p.calling);
+    let stage = STAGE.COUNT;
+    if (here.length < 2) stage = STAGE.WAIT;
+    else if (here.some((p) => !this.settled(p))) stage = STAGE.SIGN;
+    else if (here.some((p) => p.busy)) stage = STAGE.WAIT;
+    else if (alike) stage = STAGE.ALIKE;
+    else if (late) stage = STAGE.WAIT;
+    this.count(stage === STAGE.COUNT);
+    for (const p of here) {
+      this.send(p, { t: S2C.CALL, stage, aim: p.aim, alike, in: stage === STAGE.COUNT ? this.startsAt - Date.now() : 0 });
+    }
+  }
+
+  /** The clock runs, or it does not. Told to run twice, it does not go back. */
+  count(on) {
+    if (on === !!this.startsAt) return;
+    clearTimeout(this.clock);
+    this.startsAt = on ? Date.now() + CONFIG.call.countMs : 0;
+    if (on) this.clock = setTimeout(() => this.go([...this.players.values()].filter((p) => p.calling)), CONFIG.call.countMs);
+  }
+
+  /** In they go. Each phone puts itself in the match, as always. */
+  go(list) {
+    this.count(false);
+    this.pressed = false;
+    for (const p of list) {
+      p.calling = false;
+      p.aim = 0;
+      this.send(p, { t: S2C.CALL, stage: STAGE.GO, aim: 0, alike: null, in: 0 });
+    }
+  }
+
+  /** The first two whom the phones would have trouble telling apart. */
+  alike(here) {
+    const known = here.filter((p) => this.signs.has(p.key));
+    for (const [i, a] of known.entries()) {
+      for (const b of known.slice(i + 1)) {
+        if (likeness(this.signs.get(a.key), this.signs.get(b.key)) > CONFIG.call.alike) return [a.id, b.id];
+      }
+    }
+    return null;
+  }
+
+  /** What one phone made of somebody, for all of them. */
+  sign(p, msg) {
+    const look = { whole: isPrint(msg.whole) ? msg.whole : '', top: isPrint(msg.top) ? msg.top : '' };
+    if (!look.top || !(p.calling || p.playing)) return;
+    if (!msg.of) {
+      p.busy = false;
+      this.others.push(look);
+      if (this.others.length > CONFIG.call.others) this.others.shift();
+    } else {
+      const who = this.players.get(msg.of);
+      // Whoever comes first. And nobody signs for themselves.
+      if (!who || who === p || !(who.calling || who.playing) || this.signs.has(who.key)) return;
+      this.signs.set(who.key, look);
+      this.skipped.delete(who.key);
+      if (this.signs.size > 4 * P.maxPlayers) this.signs.delete(this.signs.keys().next().value);
+      this.broadcast({ t: S2C.PLAYER, player: this.pub(who) });
+    }
+    this.tellSigns();
+    this.deal();
+  }
+
+  skip(p, of) {
+    const who = this.players.get(of);
+    if (!who || !p.calling || !who.calling) return;
+    this.skipped.add(who.key);
+    this.deal();
+  }
+
+  /** Somebody pointed at the wrong one, or has put a jacket on. */
+  again(p) {
+    if (!p.calling) return;
+    this.forgetLooks();
+    this.pressed = false;
+    for (const o of this.players.values()) this.broadcast({ t: S2C.PLAYER, player: this.pub(o) });
+    this.tellSigns();
+    this.deal();
+  }
+
+  forgetLooks() {
+    this.signs.clear();
+    this.skipped.clear();
+    this.others.length = 0;
+  }
+
+  tellSigns() {
+    const signs = {};
+    for (const p of this.players.values()) if (this.signs.has(p.key)) signs[p.id] = this.signs.get(p.key);
+    this.broadcast({ t: S2C.SIGNS, signs, out: this.others });
+  }
+
   // ------------------------------------------------------------- loop
 
   step() {
@@ -482,7 +669,7 @@ export class Room {
       if (p.alive) flags |= FLAG.ALIVE;
       if (p.reloadingUntil) flags |= FLAG.RELOADING;
       if (p.playing) flags |= FLAG.PLAYING;
-      rows.push([p.id, p.hp, flags, p.kills, p.deaths]);
+      rows.push([p.id, p.hp, flags, p.kills, p.deaths, p.heading, p.tilt]);
     }
     if (rows.length) this.broadcast({ t: S2C.SNAPSHOT, now, p: rows });
   }

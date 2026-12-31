@@ -9,12 +9,23 @@
 // A phone that answers a message loses its line, and so does one that walks
 // out of the Wi-Fi. The server hands every phone a key of its own, and a phone
 // that opens the line with it (/ws?k=...) is given back the score it had.
+//
+// Between the room and the match there is the call. Everybody has the camera on
+// by then, each phone is told whom to point at, and what it makes of them goes
+// round to the others: from then on they all know who is who. Once nobody is
+// left to be recorded it counts down, and it starts for all of them at once.
 export const C2S = {
   JOIN: 'j',      // { t, name }  into the room, or a new name for somebody in it
   ENTER: 'e',     // { t, w (weapon) }  into the match
-  LEAVE: 'x',     // { t }  out of the match and back to the room
-  INPUT: 'i',     // { t, h (compass heading, degrees) }
-  FIRE: 'f',      // { t, hit, z (body zone), d (decimetres), a (aimed), f (which way they face) }
+  LEAVE: 'x',     // { t }  out of the match, or of the call, and back to the room
+  CALL: 'c',      // { t }  ready to be recorded, and to record
+  SIGN: 's',      // { t, of (whom, or 0 for somebody who is not playing), whole, top }
+  SKIP: 'k',      // { t, of }  that one goes in without being recorded
+  START: 'g',     // { t }  with whoever there is, or however alike they are
+  AGAIN: 'a',     // { t }  everybody to be recorded again
+  BUSY: 'b',      // { t, on }  recording somebody who is not playing: wait for me
+  INPUT: 'i',     // { t, h (compass heading, degrees), u (tilt, degrees up) }
+  FIRE: 'f',      // { t, v (the player it was aimed at, if any), z (body zone), d (decimetres), a (aimed) }
   RELOAD: 'r',    // { t }
   RESPAWN: 'R',   // { t }  the screen was touched once the time was up
   PONG: 'p',      // { t, c (client stamp) }
@@ -22,7 +33,7 @@ export const C2S = {
 
 export const S2C = {
   WELCOME: 'w',   // { t, id, key, now, cfg, you, players }
-  SNAPSHOT: 's',  // { t, now, p: [[id, hp, flags, kills, deaths], ...] }
+  SNAPSHOT: 's',  // { t, now, p: [[id, hp, flags, kills, deaths, heading, tilt], ...] }
   PLAYER: 'J',    // { t, player }  somebody is new here, or something about them is
   LEFT: 'L',      // { t, id }
   HIT: 'H',       // { t, by, on, dmg, n (projectiles that landed), hp, zone, kill, heading }
@@ -30,7 +41,18 @@ export const S2C = {
   SPAWN: 'R',     // { t, id, hp }
   AMMO: 'A',      // { t, ammo, reloadIn (milliseconds left, 0 for not reloading) }
   NOHIT: 'N',     // { t, why }  the shot was discarded, and for what reason
+  CALL: 'C',      // { t, stage, aim (whom to point at, or 0), alike ([id, id] or null), in (milliseconds) }
+  SIGNS: 'G',     // { t, signs: { id: { whole, top } }, out: [{ whole, top }] }
   PING: 'P',      // { t, s (server stamp), rtt }
+};
+
+/** How far the call has got. */
+export const STAGE = {
+  SIGN: 'sign',   // somebody has yet to be recorded
+  WAIT: 'wait',   // somebody has yet to come, or to finish
+  ALIKE: 'alike', // two of them are hard to tell apart
+  COUNT: 'count', // it starts in `in` milliseconds
+  GO: 'go',       // it has started
 };
 
 /** Why a line was closed: the same key has just opened another one. */

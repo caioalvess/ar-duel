@@ -19,6 +19,9 @@ import { stage } from './view.js';
 
 const V = CONFIG.vision;
 
+/** Somebody who is not playing: see who.js. */
+const isNobody = (seen) => seen.body?.who === null;
+
 const within = (box, x, y) => x > box.x && x < box.x + box.w && y > box.y && y < box.y + box.h;
 
 export class PeopleTracker {
@@ -87,9 +90,7 @@ export class PeopleTracker {
      *  past somebody be? See `_nearer`. */
     this._close = false;
     this._aside = false;
-    /** Readings in a row of whichever of the two it is on, and whoever is
-     *  painted out of the middle meanwhile. */
-    this._looks = 0;
+    /** Whoever is painted out of the middle while it looks there. */
     this._hide = [];
     /** The reader follows a body from one picture to the next. Holding one, it
      *  answers the first after a change with something where that body would
@@ -104,11 +105,20 @@ export class PeopleTracker {
     this._since = 0;
     /** Whoever is waiting for it to be able to see. */
     this._waiting = [];
+    /** Can it tell one person from another? See detector.worker.js. */
+    this.knows = false;
+    /** Asked before each reading: is it time to look at who they are? False,
+     *  true, or 'both' for somebody who is being recorded. */
+    this.printing = () => false;
+    /** And whether what they wear is of any use. */
+    this.clothes = () => true;
     /** Why it is not running, in words for the player. */
     this.why = '';
 
     this.onError = () => {};
     this.onReady = () => {};
+    /** Told who is there, each time it has read, to say which are playing. */
+    this.onPeople = () => {};
   }
 
   static supported() {
@@ -172,6 +182,7 @@ export class PeopleTracker {
     clearTimeout(this._timer);
     this.running = false;
     this.ready = false;
+    this.knows = false;
     this.inFlight = false;
     this.worker?.terminate();
     this.worker = null;
@@ -203,9 +214,9 @@ export class PeopleTracker {
     this._found = null;
     this._past = 0;
     this._close = false;
-    this._looks = 0;
     this._hide = [];
     this._holds = false;
+    this._ghost = false;
   }
 
   /**
@@ -263,7 +274,7 @@ export class PeopleTracker {
     if (this._past > 0) return this._where(this._found);
     if (now - this._pastAt < (this._doubt ? V.doubtMs : V.glanceMs)) return null;
     const cover = this._where(this._found);
-    if (within(cover, stage.w / 2, stage.h / 2)) return null;
+    if (within(cover, stage.w / 2, stage.h / 2) && !isNobody(this._found)) return null;
     this._past = 2;
     this._aside = !this._aside;
     return cover;
@@ -292,14 +303,14 @@ export class PeopleTracker {
    * It takes no more readings than before.
    *
    * With others about it stays on the whole of it, where they are, and looks
-   * at the middle for two readings every so often: one to let go of them, and
-   * one with them painted out, because beside somebody near, somebody eight
-   * metres off is not found at all.
+   * at the middle every so often with them painted out, because beside somebody
+   * near, somebody eight metres off is not found at all.
    */
   _nearer(now) {
-    const aimedAt = (b) => within(this._where(b), stage.w / 2, stage.h / 2);
+    const aimedAt = (b) => !isNobody(b) && within(this._where(b), stage.w / 2, stage.h / 2);
+    // The last one was thrown away: nothing is known of this picture yet.
+    if (this._ghost) return this._close;
     const back = () => {
-      this._looks = 0;
       this._hide = [];
       this._pastAt = now;
       return false;
@@ -311,12 +322,11 @@ export class PeopleTracker {
     const kept = this._seen.find(aimedAt) || (this._poses === 1 && this._found);
     if (!kept) {
       if (!this._seen.length && !this._hide.length) return !this._close;
-      if (this._close) return ++this._looks < 2 || back();
+      if (this._close) return back();
       if (now - this._pastAt < V.doubtMs) return false;
       this._hide = this._seen;
       return true;
     }
-    this._looks = 0;
     this._hide = [];
     const { x, w, h } = this._where(kept);
     return this._close && h < this._middle * 0.8
@@ -350,6 +360,8 @@ export class PeopleTracker {
 
     const ctx = this._ctx;
     let bitmap = null;
+    let fine = null;
+    let both = false;
     try {
       this._measure(vw, vh);
       this._cover = this._glance(performance.now());
@@ -373,6 +385,8 @@ export class PeopleTracker {
         ctx.fillRect((x - this.originX) * s + dx, (y - this.originY) * s + dy, w * s, h * s);
       }
       bitmap = this._canvas.transferToImageBitmap();
+      both = !this._cover && this.knows && this.printing(performance.now());
+      if (both) fine = this._larger(v, vw, vh);
     } catch { /* the graphics are gone for a moment; ask again */ }
     if (!bitmap) {
       this._canvas = null;
@@ -385,9 +399,28 @@ export class PeopleTracker {
     this._sentAt = at;
     this._poseAtCapture = this.getPose ? this.getPose() : null;
     this.worker.postMessage(
-      { type: 'frame', bitmap, size: V.inputPx, seq: ++this.seq, at },
-      [bitmap],
+      {
+        type: 'frame', bitmap, size: V.inputPx, seq: ++this.seq, at, clothes: this.clothes(),
+        fine, both: both === 'both',
+        map: fine && { k: fine.width / vw / this._fit, x: this._padX, y: this._padY, size: V.inputPx },
+      },
+      fine ? [bitmap, fine] : [bitmap],
     );
+  }
+
+  /**
+   * The same frame again, larger. In the model's 320 pixels somebody five
+   * metres off is ninety tall: enough to find them, and not to know them.
+   */
+  _larger(v, vw, vh) {
+    const k = Math.min(1, V.printPx / Math.max(vw, vh));
+    const [w, h] = [Math.round(vw * k), Math.round(vh * k)];
+    if (this._fine?.width !== w || this._fine.height !== h) {
+      this._fine = new OffscreenCanvas(w, h);
+      this._fineCtx = this._fine.getContext('2d', { alpha: false });
+    }
+    this._fineCtx.drawImage(v, 0, 0, w, h);
+    return this._fine.transferToImageBitmap();
   }
 
   /** How camera pixels map onto CSS pixels under object-fit: cover. */
@@ -421,12 +454,14 @@ export class PeopleTracker {
 
     if (msg.type === 'skip') {
       this._canvas = null;
+      this._fine = null;
       this._next(V.minIntervalMs);
       return;
     }
 
     if (msg.type === 'bodies') {
       this.lastMs = msg.ms;
+      this.knows = msg.knows;
 
       // Boxes come back in letterboxed-square pixels. Undo the padding and the
       // fit, then apply the object-fit: cover mapping, so the HUD and the aim
@@ -448,7 +483,7 @@ export class PeopleTracker {
       this._holds = all.length > 0;
       if (this._cover) this._lookedPast(this._ghost ? [] : all);
       // With people painted out, nobody there says nothing about them.
-      else if (!this._ghost && (all.length || !this._hide.length)) this._read(all, msg.at);
+      else if (!this._ghost && (all.length || !this._hide.length)) this._read(all, msg.at, msg.looks, msg.prints);
 
       this._ticks++;
       const now = performance.now();
@@ -476,8 +511,8 @@ export class PeopleTracker {
     return Math.max(rest(V.maxDuty), Math.min(rest(V.duty), V.slowestMs - took));
   }
 
-  /** Who is there. */
-  _read(all, at) {
+  /** Who is there, and at times what they look like. */
+  _read(all, at, looks, prints) {
     this.at = at;
     this.poseAtRead = this._poseAtCapture;
     const st = this.stats;
@@ -485,9 +520,11 @@ export class PeopleTracker {
     st.tooSmall = 0;
 
     this.people = [];
-    for (const pts of all) {
-      const body = buildBody(pts);
+    const built = all.map((pts) => buildBody(pts));
+    for (const [i, body] of built.entries()) {
       if (!body) continue;
+      body.look = looks?.[i] || null;
+      body.print = prints?.[i] || null;
       if (bodyHeight(body) < V.minHeightPx) {
         st.tooSmall++;
         continue;
@@ -500,14 +537,15 @@ export class PeopleTracker {
     if (all.length && all.length + this._hide.length > 1) this._crowdAt = performance.now();
     else if (this._crowd && performance.now() - this._crowdAt > V.crowdMs) this.afresh();
 
-    this._seen = all.map((pts) => {
+    this._seen = all.map((pts, i) => {
       const xs = pts.map((p) => p.x);
       const ys = pts.map((p) => p.y);
       const [x, y] = [Math.min(...xs), Math.min(...ys)];
-      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, pose: this.poseAtRead };
+      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, pose: this.poseAtRead, body: built[i] };
     });
     this._found = this._seen[0] || null;
     if (this._found) this._foundAt = performance.now();
+    if (this.people.length) this.onPeople(this.people);
   }
 
   /**
@@ -573,6 +611,7 @@ export class PeopleTracker {
         body.box = { ...body.box, x: sb.x, y: sb.y };
       }
       track.last = body.box;
+      body.track = track;
       kept.push(track);
     }
 

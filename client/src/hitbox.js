@@ -62,6 +62,19 @@ export function pickTarget(people, aimX, aimY, sticky = false) {
 }
 
 /**
+ * Whoever is not playing and stands right under the crosshair, without any of
+ * the tolerance a target gets: a shot at them stops there.
+ */
+export function strangerAt(people, aimX, aimY) {
+  let best = null;
+  for (const body of people) {
+    if (body.who !== null || bodyHeight(body) < V.minHeightPx || !hitBody(body, aimX, aimY, 0)) continue;
+    if (!best || nearestOf(body, 1) < nearestOf(best, 1)) best = body;
+  }
+  return best;
+}
+
+/**
  * How far off they are, taking the nearer of two answers. Somebody crouching,
  * or behind a wall to the waist, is short without being far, and their
  * shoulders say so.

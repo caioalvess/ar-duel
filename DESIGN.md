@@ -111,6 +111,7 @@ letras nele, e nenhuma frase mexe no formulário em volta.
 | | Invasão | Duelo |
 | --- | --- | --- |
 | antes | arma | sala com o código QR, quem está dentro, nome e arma |
+| logo antes de começar | nada | sozinho, a arma na mão e `Esperando alguém`; depois quem é quem: `Aponte para Pai`, e a contagem |
 | no alto, à esquerda | `Onda 3` | os três primeiros, e você sempre |
 | no alto, no meio | vida: o número e dez marcas | igual |
 | na tecla de recarregar | tiros que restam | igual |
@@ -120,6 +121,20 @@ letras nele, e nenhuma frase mexe no formulário em volta.
 
 São de 2 a 8 pessoas no duelo. Toda tela dele é desenhada com oito nomes antes de
 ser aprovada com dois.
+
+**Quem espera, espera brincando.** Enquanto não há para quem apontar, a arma está na
+mão e tudo nela funciona, sem valer nada. O que falta é uma linha pequena ao lado da
+seta de voltar (`Esperando alguém`, `Falta Bia entrar`, `Faltam 3 pessoas`), com três
+pontos que andam, e `Começar já` embaixo dela quando já há dois. Chegou alguém, a arma
+desce e o nome aparece no mesmo canto.
+
+**Quem é quem** é a única tela com a câmera ligada e sem arma. Uma coisa de cada vez:
+o nome em cima, o anel no meio e uma frase embaixo dele, que é só o que está
+faltando (`Mire no corpo`, `Afaste até ver os pés`, `Segure aí`). O anel é o relógio e
+enche de laranja. Quem já fez a sua parte vê uma folha embaixo, com quem falta e
+nada sobre quem não falta: escrever `gravado` oito vezes não dizia nada, e a folha
+não cabia deitado. A contagem é um número só, no lugar da mira. `Alguém de fora?` e
+`Gravar de novo` são de apoio e ficam embaixo; na pausa, só o primeiro.
 
 A cortina de sangue é o relógio: ela desce num passo constante, então o quanto
 ainda dá para ver da sala é o quanto falta. O que desce é uma figura inteira, a
@@ -221,6 +236,8 @@ as barras abertas), 844×390 e 390×844 (pelo ícone da tela de início), 390×6
 - **Uma leitura ruim não é conexão lenta.** O aviso espera cinco segundos.
 - **Som de arma tem canal próprio.** Levantar a arma na tela seguinte cortava o tiro
   que tinha aberto ela. Hoje quem levanta só cala o que fica em laço.
+- **Papel com borda azul em cima da câmera não é `border`:** o recorte dos cantos come
+  a borda e o canto fica sem linha. É uma peça azul com outra de papel dentro.
 - **Acima do peso 700 o pingo do i encosta na haste.** Caio virava Calo, e em letra
   de 56 px na tela de quem ele derrubou.
 - **O último quadro de uma morte tem que ter fim.** O da caveira voadora é um anel

@@ -22,6 +22,8 @@ const TAU = Math.PI * 2;
 /** The ring takes up what the cross does, and closes in this many steps. */
 const RING = 18;
 const RING_STEPS = 16;
+/** The one that closes while somebody is recorded. */
+const RECORD = 46;
 
 const UP_DOWN = [[0, 1], [0, -1]];
 const ALL_ROUND = [...UP_DOWN, [1, 0], [-1, 0]];
@@ -78,8 +80,10 @@ export class Crosshair {
    * @param {number} o.loading how far through loading it is, 0 to 1; 1 when it
    *   is not
    * @param {number} o.mid   how far down the middle of the lens is
+   * @param {number|null} [o.record] how much of somebody has been recorded, 0
+   *   to 1, or null when nobody is being
    */
-  draw(ctx, { now, u, cone, ready, loading, mid }) {
+  draw(ctx, { now, u, cone, ready, loading, mid, record = null }) {
     const kick = Math.max(0, 1 - (now - this.kickAt) / KICK_MS);
     this.drawHurts(ctx, now, u, mid);
     ctx.save();
@@ -102,6 +106,7 @@ export class Crosshair {
       this.drawCross(ctx, kick * 4 - (on ? 2 : 0), core, line, cone > 0 ? UP_DOWN : ALL_ROUND);
       if (cone > 0) this.drawCone(ctx, Math.max(CONE_MIN + kick * 6, (cone / u) * (1 + kick * 0.5)), core, line);
     }
+    if (record !== null) this.drawRecord(ctx, record);
     if (on || busy) {
       ctx.fillStyle = busy ? INK.deep : line;
       ctx.fillRect(-4, -4, 8, 8);
@@ -180,6 +185,23 @@ export class Crosshair {
       ctx.lineWidth = wide;
       ctx.beginPath();
       ctx.arc(0, 0, RING, -TAU / 4, -TAU / 4 + part * TAU);
+      ctx.stroke();
+    }
+  }
+
+  /**
+   * Round the cross, and larger: nobody is shooting yet, so there is room for
+   * it, and it is all there is to look at. A quarter of the way is a quarter
+   * of the ring.
+   */
+  drawRecord(ctx, done) {
+    const steps = Math.round(done * RING_STEPS) / RING_STEPS;
+    for (const [ink, wide, part] of [[INK.deep, 14, 1], [INK.paper, 8, 1], [INK.hot, 8, steps]]) {
+      if (!part) continue;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = wide;
+      ctx.beginPath();
+      ctx.arc(0, 0, RECORD, -TAU / 4, -TAU / 4 + part * TAU);
       ctx.stroke();
     }
   }

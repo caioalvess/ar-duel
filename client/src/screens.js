@@ -12,7 +12,7 @@ import { WEAPON_KEYS, shortName, weaponStats, withArticle } from './stats.js';
 import { onView, view } from './view.js';
 
 const el = (id) => document.getElementById(id);
-const NAMES = ['home', 'guns', 'lobby', 'pause', 'end'];
+const NAMES = ['home', 'guns', 'lobby', 'call', 'pause', 'end'];
 
 /** Each weapon lying on the floor of the level, which is its portrait. */
 const LYING = {
@@ -73,7 +73,7 @@ export class Screens {
     this.on = {
       home: () => {}, back: () => {}, weapon: () => {}, gunsDone: () => {}, name: () => {},
       swap: () => {}, enter: () => {}, resume: () => {}, leave: () => {}, again: () => {},
-      changeGun: () => {}, out: () => {},
+      changeGun: () => {}, out: () => {}, skip: () => {}, start: () => {}, guest: () => {}, record: () => {},
     };
     this._prints = new Map();
     this._gateAt = -Infinity;
@@ -100,6 +100,12 @@ export class Screens {
     press('lobby-swap', () => this.on.swap());
     el('lobby-you').addEventListener('submit', (e) => { e.preventDefault(); el('name').blur(); this.on.enter(); });
     el('name').addEventListener('change', () => this.on.name(el('name').value.trim()));
+    press('call-skip', () => this.on.skip());
+    press('call-go', () => this.on.start());
+    press('call-now', () => this.on.start());
+    press('call-guest', () => this.on.guest());
+    press('call-again', () => this.on.record());
+    press('pause-guest', () => this.on.guest());
     press('pause-on', () => this.on.resume());
     press('pause-out', () => this.on.leave());
     press('end-again', () => this.on.again());
@@ -108,7 +114,7 @@ export class Screens {
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (this.now === 'pause') this.on.resume();
-      else if (this.now === 'guns' || this.now === 'lobby') this.on.back();
+      else if (['guns', 'lobby', 'call'].includes(this.now)) this.on.back();
     });
   }
 
@@ -328,7 +334,7 @@ export class Screens {
       const name = document.createElement('span');
       name.textContent = p.name;
       li.append(name);
-      const note = p.id === meId ? 'você' : p.playing ? 'jogando' : '';
+      const note = p.id === meId ? 'você' : p.playing ? 'jogando' : p.calling ? 'pronto' : '';
       if (note) {
         const i = document.createElement('i');
         i.textContent = note;
@@ -351,10 +357,87 @@ export class Screens {
     go.textContent = others.length ? 'Entrar no duelo' : 'Entrar e esperar';
   }
 
+  // ------------------------------------------------------------------- call
+
+  /**
+   * Whom to point at.
+   *
+   * @param {string} name @param {string} skip what the way out of it is called
+   */
+  setAsk(name, skip) {
+    el('call').dataset.stage = 'ask';
+    el('call-ask').lastElementChild.textContent = name;
+    el('call-skip').textContent = skip;
+    this._found();
+  }
+
+  setHint(text) {
+    if (el('call-hint').textContent !== text) el('call-hint').textContent = text;
+  }
+
+  /**
+   * Nobody to point at: what everybody is waiting for, and for whom.
+   *
+   * @param {{title: string, note?: string, names?: string[], go?: string,
+   *   guest?: boolean, again?: boolean}} o the names when there are too many
+   *   for the title. A button that is not mentioned is not there.
+   */
+  setWait({ title, note = '', names = [], go = '', guest = false, again = false }) {
+    el('call').dataset.stage = 'wait';
+    el('call-title').textContent = title;
+    el('call-note').textContent = note;
+    el('call-note').hidden = !note;
+    el('call-list').querySelector('ol').replaceChildren(...names.map((name) => {
+      const li = document.createElement('li');
+      li.textContent = name;
+      return li;
+    }));
+    this._does(go, guest, again);
+  }
+
+  /**
+   * Waiting with the gun in hand: one line, out of the way of it.
+   *
+   * @param {string} what it is waiting for
+   * @param {string} go what the button says, or nothing for no button
+   */
+  setEarly(what, go) {
+    el('call').dataset.stage = 'early';
+    if (el('call-early').firstElementChild.textContent !== what) el('call-early').firstElementChild.textContent = what;
+    el('call-now').textContent = go;
+    el('call-now').hidden = !go;
+    this._found();
+  }
+
+  /** @param {number} seconds */
+  setCount(seconds) {
+    if (el('call').dataset.stage === 'count' && el('call-count').textContent === String(seconds)) return;
+    el('call').dataset.stage = 'count';
+    el('call-count').textContent = String(seconds);
+    this._does('', true, true);
+  }
+
+  _does(go, guest, again) {
+    el('call-go').textContent = go;
+    el('call-go').hidden = !go;
+    el('call-guest').hidden = !guest;
+    el('call-again').hidden = !again;
+    this._found();
+  }
+
+  /** The button they were on has gone: back to the top, and not to nowhere. */
+  _found() {
+    const on = document.activeElement;
+    if (on && on !== document.body && on.offsetParent) return;
+    el('call').querySelector('h2').focus({ preventScroll: true });
+  }
+
   // ---------------------------------------------------------- pause and end
 
-  setPause(mode) {
+  /** @param {boolean} [knows] can this phone tell one person from another? */
+  setPause(mode, knows) {
     const duel = mode === 'pvp';
+    el('pause-guest').hidden = !duel || !knows;
     el('pause-title').textContent = duel ? 'Menu' : 'Pausa';
     el('pause-note').textContent = duel ? 'O duelo não para: ainda podem te acertar.' : 'Os monstros esperam por você.';
     el('pause').classList.toggle('duel', duel);
