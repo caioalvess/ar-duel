@@ -57,7 +57,7 @@ const st = (frame, tics, on = {}) => ({ frame, tics, ...on });
 const cue = (at, sound, ...knocks) => ({ at, sound, knocks });
 
 /**
- * The six weapons.
+ * The eight weapons.
  *
  * `axis`    where the barrel is, in DOOM's 320-wide space. Measured off the
  *           sprites, not chosen: every gun in the WAD points at x = 161, one
@@ -75,12 +75,24 @@ const cue = (at, sound, ...knocks) => ({ at, sound, knocks });
  * `reload`  how a magazine goes in: the sounds, and what the gun does on
  *           each of them. See `reloadPlan`.
  *
+ * `projectile` what comes out of it, for the three whose shot can be seen:
+ *           which one of bolts.js, and DOOM's speed for it.
+ * `rings`   its noise is not cut short by the gun being loaded after it.
+ * `flashWraps` the fire goes round the barrel instead of standing on it, so
+ *           it is never moved off it either.
+ * `flashFull` with the sights up it is not kept under the crosshair.
+ *
  * On `windup`: DOOM waits before firing — four tics on the pistol, three on
  * the shotguns — holding the ready frame while it does. Played in that
  * order it is 114 ms between the thumb and the shot, on top of what a touch
  * screen already costs. So the wait is kept, but at the other end: the shot
  * is immediate and the same tics are spent on the way into the next one.
  * Held down, the rhythm is DOOM's to the tic.
+ *
+ * The BFG is the exception. Its wait is most of a second, everybody in the
+ * room can hear it coming, and without it there is nothing to stop anybody
+ * from clearing a room with a thumb. So its table begins where DOOM's does,
+ * and the state that shoots is the third: see `chargeTics`.
  *
  * On `refire`: that rhythm is not the length of the whole table. A_ReFire
  * runs when its state is ENTERED, so with the trigger down the state it
@@ -215,6 +227,41 @@ export const DOOM_WEAPONS = {
     },
   },
 
+  rocket: {
+    label: 'Lança-foguetes',
+    kind: 'DOOM',
+    axis: 160.5,
+    ready: 'misga0',
+    windup: [st('misgb0', 8)],                     // S_MISSILE1
+    attack: [
+      st('misgb0', 12, { shot: true }),            // S_MISSILE2, A_FireMissile
+      st('misgb0', 0, { refire: true }),           // S_MISSILE3, A_ReFire
+    ],
+    // Three tics each, where info.c has three and then four of the rest: in
+    // DOOM the fire starts eight tics before the rocket leaves, and here the
+    // two are at once. Fifteen would have it burning on a gun back at rest.
+    flash: [st('misfa0', 3), st('misfb0', 3), st('misfc0', 3), st('misfd0', 3)],
+    flashWraps: true,
+    sfx: 'dsrlaunc',
+    // The one before is still on its way, and still heard.
+    voices: 2,
+    rings: true,
+    // MT_ROCKET, which goes off with the barrel's noise and not the plasma's.
+    projectile: { kind: 'rocket', unitsPerTic: 20, sfx: 'dsbarexp' },
+    // Open, three rockets in one at a time, and shut.
+    reload: {
+      tics: 84,
+      cues: [
+        cue(7, 'dsdbopn', [150, -9]),
+        cue(23, 'dsdbload', [60, 9]),
+        cue(37, 'dsdbload', [60, 9]),
+        cue(51, 'dsdbload', [60, 9]),
+        cue(63, 'dsdbcls', [100, 10]),
+        cue(74, 'dswpnup', [20, -5]),
+      ],
+    },
+  },
+
   plasma: {
     label: 'Rifle de plasma',
     kind: 'DOOM',
@@ -237,7 +284,7 @@ export const DOOM_WEAPONS = {
     // overlap a little instead of cutting each other off.
     voices: 3,
     // MT_PLASMA: 25 units a tic, and it is a thing you can see.
-    projectile: { unitsPerTic: 25 },
+    projectile: { kind: 'plasma', unitsPerTic: 25, sfx: 'dsfirxpl' },
     // The same latch twice: undone and the cell out, cell in and done up.
     reload: {
       tics: 70,
@@ -245,6 +292,42 @@ export const DOOM_WEAPONS = {
         cue(7, 'dsswtchn', [60, -6], [420, -10]),
         cue(31, 'dsswtchn', [60, 11], [420, 7]),
         cue(58, 'dswpnup', [20, -5]),
+      ],
+    },
+  },
+
+  bfg: {
+    label: 'BFG 9000',
+    kind: 'DOOM',
+    axis: 160,
+    ready: 'bfgga0',
+    windup: [],
+    // Frame C is Freedoom's, and DOOM's table has no use for it: the gun
+    // pushed up, as it is drawn inside both pictures of its fire. With B under
+    // them, as in info.c, there would be two guns on the screen.
+    attack: [
+      st('bfgga0', 20),                            // S_BFG1, A_BFGsound
+      st('bfggc0', 10, { flash: true }),           // S_BFG2, A_GunFlash
+      st('bfggc0', 10, { shot: true }),            // S_BFG3, A_FireBFG
+      st('bfggb0', 20, { refire: true }),          // S_BFG4, A_ReFire
+    ],
+    flash: [st('bfgfa0', 11), st('bfgfb0', 6)],
+    flashHasGun: true,
+    flashFull: true,
+    // One recording for all of it: the whine going up, and the ball leaving.
+    sfx: 'dsbfg',
+    rings: true,
+    projectile: { kind: 'bfg', unitsPerTic: 25, sfx: 'dsrxplod' },
+    // Open, the dead cell undone and out, a new one in and done up, shut.
+    reload: {
+      tics: 105,
+      cues: [
+        cue(6, 'dsdbopn', [150, -9]),
+        cue(21, 'dsswtchn', [60, -6], [420, -10]),
+        cue(48, 'dsdbload', [60, 12]),
+        cue(58, 'dsswtchn', [60, 7], [420, 7]),
+        cue(83, 'dsdbcls', [100, 10]),
+        cue(95, 'dswpnup', [20, -5]),
       ],
     },
   },
@@ -294,6 +377,9 @@ export function cadenceTics(spec) {
   return (sum(spec.attack.slice(0, upTo)) + sum(spec.windup)) / shots;
 }
 
+/** Tics from the trigger to the shot. None, for every one of them but one. */
+export const chargeTics = (spec) => sum(spec.attack.slice(0, spec.attack.findIndex((s) => s.shot)));
+
 /** How many shots one pull of the trigger always fires. */
 export const shotsPerPull = (spec) => spec.attack.filter((s) => s.shot).length;
 
@@ -302,13 +388,15 @@ export const loadsItself = (spec) => spec.attack.some((s) => s.load);
 
 /**
  * Every noise one pull of the trigger makes, and when, in milliseconds: the
- * shot under the name it always has, and whatever the hands do after it.
+ * shot under the name it always has, and whatever the hands do after it. One
+ * that has to charge is heard from when it starts to.
  */
 export function noisesOf(spec) {
   const out = [];
   let at = 0;
-  for (const s of spec.attack) {
-    if (s.shot) out.push({ at, sound: 'shot' });
+  const charges = chargeTics(spec) > 0;
+  for (const [i, s] of spec.attack.entries()) {
+    if (charges ? !i : s.shot) out.push({ at, sound: 'shot' });
     if (s.sound) out.push({ at, sound: s.sound });
     at += s.tics * TIC_MS;
   }
@@ -365,7 +453,7 @@ export function framesOf(spec) {
 export function soundsOf(spec) {
   const { cues = [], rack = [] } = spec.reload || {};
   return [...new Set([
-    spec.sfx, spec.missSfx, spec.idleSfx, spec.upSfx,
+    spec.sfx, spec.missSfx, spec.idleSfx, spec.upSfx, spec.projectile?.sfx,
     ...[...spec.attack, ...cues, ...rack].map((s) => s.sound),
   ].filter(Boolean))];
 }

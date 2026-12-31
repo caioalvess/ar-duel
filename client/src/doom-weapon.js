@@ -117,7 +117,7 @@ const ADS_KICK = 0.45;
  * printed in every other dot, which lets the target show through.
  */
 const ADS_FLASH_SIZE = 0.62;
-/** The least the plasma rifle's fire is pressed down to: still a flame. */
+/** The least that kind of fire is pressed down to: still a flame. */
 const LIT_MIN = 0.3;
 
 // ------------------------------------------------------------------- sway
@@ -477,17 +477,17 @@ export class DoomWeapon {
     this.i = i;
     this.t0 = at - this.starts[i];
 
-    if (flash.length) {
-      // Three rules, because DOOM has three: chain them all, the one that
-      // goes with the state, or a coin toss.
-      const states = flashRule === 'state' ? [flash[i % flash.length]]
-        : flashRule === 'random' ? [flash[Math.floor(Math.random() * flash.length)]]
-          : flash;
-      this.flash = { states, t0: at };
-    }
+    // Three rules, because DOOM has three: chain them all, the one that goes
+    // with the state, or a coin toss. One that charges lights up when it is
+    // due to and not when the trigger goes: see `stepAttack`.
+    const states = flashRule === 'state' ? [flash[i % flash.length]]
+      : flashRule === 'random' ? [flash[Math.floor(Math.random() * flash.length)]]
+        : flash;
+    this.flash = flash.length && !attack.some((s) => s.flash) ? { states, t0: at } : null;
     if (silent) return;
     this.sfx?.play?.(!hit && this.spec.missSfx ? 'miss' : 'shot', {
-      channel: 'weapon', voices: this.spec.voices || 1,
+      // What goes off is heard to the end, whatever the hands are doing by then.
+      channel: this.spec.rings ? 'shot' : 'weapon', voices: this.spec.voices || 1,
     });
   }
 
@@ -578,6 +578,7 @@ export class DoomWeapon {
       const state = attack[next];
       if (!this.silent) this.cue(state.sound);
       if (state.load) this.onLoad();
+      if (state.flash) this.flash = { states: this.spec.flash, t0: this.t0 + this.starts[next] };
       // A_ReFire. With the trigger down this state is never seen: the gun
       // goes straight back to the top of the table.
       if (state.refire && trigger) {
@@ -743,7 +744,7 @@ export class DoomWeapon {
     const box = this.box(name);
     if (!box) return;
 
-    if (this.spec.flashHasGun) { this.drawLitGun(name, box, gunBox, sink); return; }
+    if (this.spec.flashHasGun || this.spec.flashWraps) { this.drawLitGun(name, box, gunBox, sink); return; }
     // From the hip it gives way at the tip and keeps its foot on the gun;
     // with the sights up it closes on the muzzle.
     this.blit(name, box, {
@@ -755,14 +756,18 @@ export class DoomWeapon {
   }
 
   /**
-   * Plasma's flash: the lit rifle and the fire round it, in one picture.
+   * Fire that belongs where it was drawn: the lit gun and what comes out of
+   * it in one picture, or fire all round the mouth of it.
    *
-   * It cannot close on the muzzle like the others, because the rifle would
-   * shrink with it and show double. So the picture is cut along the top of
-   * the barrel. Below that it stays exactly over the gun; the fire above it
-   * is pressed down until it stops at the crosshair. Left alone it is on
-   * screen for as long as the trigger is down, and with the sights up it
-   * covered whoever was being shot at completely.
+   * It cannot close on the muzzle like the others, because the gun would
+   * shrink with it and show double, or burn inside its own barrel. So the
+   * picture is cut along the top of the barrel. Below that it stays exactly
+   * over the gun; the fire above it is pressed down until it stops at the
+   * crosshair. Left alone it is on screen for as long as the trigger is down,
+   * and with the sights up it covered whoever was being shot at completely.
+   *
+   * That is for the ones that go on firing. The BFG's comes once, to say that
+   * it is about to, and is let burn as high as it was drawn.
    */
   drawLitGun(name, box, gunBox, sink) {
     const rows = gunBox.top - box.top;
@@ -770,10 +775,13 @@ export class DoomWeapon {
     const top = this.toY(gunBox.top + dy);
     const line = this.uy * mix(1, this.sights.k, this.pose);
     const room = (top - this.mid) / line;
-    const press = Math.max(LIT_MIN, unit(room / rows));
+    const press = this.spec.flashFull ? 1 : Math.max(LIT_MIN, unit(room / rows));
 
-    // One picture dressed twice: fire down to the barrel, gun from there.
+    // One picture dressed twice: fire down to the barrel, gun from there. Or
+    // fire all the way, if there is no gun in it.
     const { fire, thin, mine } = this.images.get(name);
+    const burning = this.pose > 0.5 ? thin : fire;
+    const rest = this.spec.flashHasGun ? mine : burning;
     const { pad } = mine;
     const x0 = Math.round(this.toX(box.left - pad + this.sx - 1));
     const x1 = Math.round(this.toX(box.left + box.w + pad + this.sx - 1));
@@ -781,7 +789,7 @@ export class DoomWeapon {
     const y1 = Math.round(top);
     const y2 = Math.round(this.toY(box.bottom + pad + dy));
     const cut = rows + pad;
-    this.ctx.drawImage(this.pose > 0.5 ? thin : fire, 0, 0, mine.width, cut, x0, y0, x1 - x0, y1 - y0);
-    this.ctx.drawImage(mine, 0, cut, mine.width, mine.height - cut, x0, y1, x1 - x0, y2 - y1);
+    this.ctx.drawImage(burning, 0, 0, mine.width, cut, x0, y0, x1 - x0, y1 - y0);
+    this.ctx.drawImage(rest, 0, cut, mine.width, mine.height - cut, x0, y1, x1 - x0, y2 - y1);
   }
 }

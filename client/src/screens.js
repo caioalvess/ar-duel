@@ -16,8 +16,9 @@ const el = (id) => document.getElementById(id);
 const NAMES = ['home', 'guns', 'lobby', 'call', 'pause', 'end'];
 
 /** Each weapon lying on the floor of the level, which is its portrait. */
-const LYING = {
-  pistol: 'pista0', shotgun: 'shota0', ssg: 'sgn2a0', chaingun: 'mguna0', plasma: 'plasa0', chainsaw: 'csawa0',
+const PORTRAIT = {
+  pistol: 'pista0', shotgun: 'shota0', ssg: 'sgn2a0', chaingun: 'mguna0',
+  rocket: 'launa0', plasma: 'plasa0', bfg: 'bfuga0', chainsaw: 'csawa0',
 };
 
 /** The portal on the first screen, in dots, and how often it turns. */
@@ -25,10 +26,11 @@ const GATE = { rx: 39, ry: 57, ms: 80 };
 /** Where the one in the air is coming out of it, from the middle of it: to the
  *  right, or to the left when the phone is lying and the name is on the right. */
 const FLIES = { x: 26, y: -32 };
-/** The larger of the two standing there, and of the six lying weapons: each
- *  set is drawn to one scale, so a dot is the same size on all of them. */
+/** The larger of the two standing there, which are drawn to one scale. */
 const STANDING_BOX = { w: 74, h: 66 };
-const LYING_BOX = { w: 51, h: 25 };
+/** What is kept clear round each of the lying ones: the border of the button,
+ *  and as much again. */
+const LYING_CLEAR = 6;
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -106,7 +108,7 @@ export class Screens {
       imp().then((c) => this._prints.set('imp', c)),
       crowd().then((c) => this._prints.set('crowd', c)),
       flyer().then((draw) => { this._flyer = draw; }),
-      ...WEAPON_KEYS.map((key) => load(key, `menu/${LYING[key]}`, (img) => printed(img, PRINT.mine))),
+      ...WEAPON_KEYS.map((key) => load(key, `menu/${PORTRAIT[key]}`, (img) => printed(img, PRINT.mine))),
     ]);
     el('gun-tabs').replaceChildren(...WEAPON_KEYS.map((key) => {
       const b = document.createElement('button');
@@ -191,9 +193,8 @@ export class Screens {
       for (const b of el('gun-tabs').children) {
         const on = b.dataset.weapon === this.weapon;
         b.setAttribute('aria-pressed', String(on));
-        const print = this._prints.get(b.dataset.weapon);
-        if (print) fitPrint(b.firstElementChild, print, { inset: [8, 5], as: LYING_BOX });
       }
+      this.fitGuns();
       this.fitTitle();
     }
     if (this.now === 'lobby') {
@@ -279,6 +280,47 @@ export class Screens {
 
   setGunsButton(text) {
     el('gun-go').textContent = text;
+  }
+
+  /**
+   * All of them to one scale, so that a dot is the same size on each, and as
+   * large as the row they are in allows.
+   *
+   * A pistol is a third as wide as a rocket launcher, and in columns of one
+   * width that is a third of the button with nothing in it while the launcher
+   * is cut down to fit. So each column is as wide as what is in it, and the
+   * room left over is shared out: see `#gun-tabs`.
+   */
+  fitGuns() {
+    const tabs = el('gun-tabs');
+    const buttons = [...tabs.children];
+    const prints = buttons.map((b) => this._prints.get(b.dataset.weapon));
+    const box = tabs.clientWidth;
+    if (!box || prints.some((p) => !p)) return;
+    const { columnGap, gridTemplateColumns } = getComputedStyle(tabs);
+    const n = gridTemplateColumns.split(' ').length;
+    let dots = 0;
+    for (let i = 0; i < n; i++) dots += Math.max(...prints.filter((_, k) => k % n === i).map((p) => p.width));
+    const across = box - parseFloat(columnGap) * (n - 1) - LYING_CLEAR * 2 * n;
+    const down = buttons[0].clientHeight - LYING_CLEAR * 2;
+    const tall = Math.max(...prints.map((p) => p.height));
+    const dpr = window.devicePixelRatio || 1;
+    const dot = Math.max(1, Math.floor(Math.min(across / dots, down / tall) * dpr)) / dpr;
+    buttons.forEach((b, i) => {
+      const c = b.firstElementChild;
+      const print = prints[i];
+      if (c.width !== print.width || c.height !== print.height) Object.assign(c, { width: print.width, height: print.height });
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(print, 0, 0);
+      c.style.width = `${print.width * dot}px`;
+      c.style.height = `${print.height * dot}px`;
+    });
+  }
+
+  /** How far down the page what stands over the gun being chosen reaches. */
+  above() {
+    return el(view.w > view.h ? 'gun-tabs' : 'gun-go').getBoundingClientRect().bottom;
   }
 
   /** As wide as it can be, whatever the name: measured once, then scaled. */

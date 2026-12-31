@@ -24,7 +24,7 @@ function damageAt(gun, metres) {
   // The weapon's own table, falling back to the bullet: DOOM does not use one
   // formula. A bullet is 5/10/15, the plasma ball 5 to 40, the chainsaw 2 to 20.
   const d = gun.damage || CONFIG.doomDamage;
-  return (hits * d.unit * (d.steps + 1)) / 2;
+  return (hits * d.unit * (d.steps + 1)) / 2 + (gun.blast ? gun.blast.damage : 0);
 }
 
 const comma = (n) => n.toFixed(1).replace('.', ',');
@@ -33,26 +33,39 @@ const comma = (n) => n.toFixed(1).replace('.', ',');
  * Three numbers to choose a weapon by, each with the words that follow it.
  *
  * The last is how much of its bite at arm's length is left at ten metres,
- * except for the one weapon that has none at any distance: the chainsaw
- * says how far it reaches instead.
+ * except where there is something better to say. The chainsaw has none of it
+ * at any distance, and says how far it reaches; the rocket, how far off you
+ * have to be; and the BFG, that there is nowhere. With one shot to a magazine
+ * it is not so many a second either, it is so long from one to the next.
  */
 export function weaponStats(key) {
   const gun = GUNS[key];
   const reach = gun.rangeM || CONFIG.meleeRangeM;
+  const far = () => `${Math.round((damageAt(gun, 10) / damageAt(gun, 2)) * 100)}%`;
   return [
     [String(Math.round(damageAt(gun, gun.melee ? reach : 5))), 'de dano'],
-    [comma(1000 / (gun.fireTics * TIC_MS)), 'tiros por segundo'],
-    gun.melee
-      ? [`${comma(reach)}\u00a0m`, 'de alcance']
-      : [`${Math.round((damageAt(gun, 10) / damageAt(gun, 2)) * 100)}%`, 'da força a 10\u00a0m'],
+    gun.mag === 1
+      ? [`${comma((gun.fireTics * TIC_MS + gun.reloadMs) / 1000)}\u00a0s`, 'entre tiros']
+      : [comma(1000 / (gun.fireTics * TIC_MS)), 'tiros por segundo'],
+    gun.melee ? [`${comma(reach)}\u00a0m`, 'de alcance']
+      : gun.blast ? [`${comma(gun.blast.reachM)}\u00a0m`, 'de explosão']
+        : gun.sweep ? ['Todos', 'à sua frente']
+          : [far(), 'da força a 10\u00a0m'],
   ];
 }
 
-/** Every weapon there is, in the order DOOM keys them: 2, 3, 3, 4, 6, 1. */
-export const WEAPON_KEYS = Object.keys(DOOM_WEAPONS);
+/**
+ * Every weapon there is, two by two. In four columns each of the second row is
+ * under the one it is the bigger brother of: the shotguns, the two that never
+ * stop, the two that go off, and what you have when you have nothing else.
+ */
+export const WEAPON_KEYS = ['pistol', 'shotgun', 'chaingun', 'rocket', 'chainsaw', 'ssg', 'plasma', 'bfg'];
 
 /** Short enough to be set two hundred pixels tall. */
-export const shortName = (key) => ({ ssg: 'Dupla', plasma: 'Plasma' }[key] || DOOM_WEAPONS[key].label);
+export const shortName = (key) => ({ ssg: 'Dupla', plasma: 'Plasma', rocket: 'Foguete', bfg: 'BFG' }[key] || DOOM_WEAPONS[key].label);
 
-/** "a pistola", "o rifle de plasma". */
-export const withArticle = (key) => `${key === 'plasma' ? 'o' : 'a'} ${DOOM_WEAPONS[key].label.toLowerCase()}`;
+/** "a pistola", "o rifle de plasma", "a BFG 9000". */
+export const withArticle = (key) => {
+  const { label } = DOOM_WEAPONS[key];
+  return `${['plasma', 'rocket'].includes(key) ? 'o' : 'a'} ${key === 'bfg' ? label : label.toLowerCase()}`;
+};

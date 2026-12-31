@@ -133,7 +133,8 @@ export class Hud {
     if (this._new('shotsLeft', Math.round((lit * 100) / marks))) {
       this.el.shotsLeft.setAttribute('stroke-dasharray', `${this._shown.shotsLeft} 100`);
     }
-    const low = !busy && ammo <= mag * LOW_SHOTS;
+    // The last one always is, unless there never was more than one.
+    const low = !busy && ammo <= Math.max(mag * LOW_SHOTS, mag > 1 ? 1 : 0);
     if (this._new('low', low)) this.el.reload.classList.toggle('low', low);
   }
 

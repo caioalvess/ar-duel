@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { CONFIG } from '../shared/config.js';
 import {
-  DOOM_WEAPONS, TIC_MS, cadenceTics, framesOf, loadsItself, reloadPlan, soundsOf,
+  DOOM_WEAPONS, TIC_MS, UNIT_M, cadenceTics, framesOf, loadsItself, reloadPlan, soundsOf,
 } from '../client/src/arsenal.js';
 
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'assets');
@@ -33,6 +33,14 @@ for (const [key, spec] of Object.entries(DOOM_WEAPONS)) {
     `${key}: selfLoading disagrees with its firing table`);
   expect(spec.attack.some((s) => s.shot), `${key}: nothing in its firing table shoots`);
   expect(spec.attack.some((s) => s.refire), `${key}: its firing table never lets the trigger back in`);
+
+  // What flies is drawn at one speed and costs health at another, if these two
+  // disagree. The plasma is the one that costs it on the spot.
+  if (gun.flies) {
+    expect(Math.abs(gun.flies - (spec.projectile.unitsPerTic * UNIT_M * 1000) / TIC_MS) < 0.02,
+      `${key}: drawn at ${((spec.projectile.unitsPerTic * UNIT_M * 1000) / TIC_MS).toFixed(2)} m/s and counted at ${gun.flies}`);
+  }
+  if (gun.blast) expect(Math.abs(gun.blast.reachM - gun.blast.damage * UNIT_M) < 0.05, `${key}: its blast does not reach as far as it is worth`);
 
   for (const f of framesOf(spec)) {
     expect(existsSync(path.join(ASSETS, 'doom', `${f}.png`)), `${key}: no picture for ${f}`);

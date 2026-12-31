@@ -35,7 +35,8 @@ export const CONFIG = {
    * before: A_ReFire runs on entering its state, so with the trigger down
    * the frames after it never play. Adding them up made the pistol, the
    * shotgun and the super shotgun a quarter to a sixth slower than DOOM's.
-   * These come out at 150, 56.8, 41.2, 525, 700 and 525 rounds a minute.
+   * These come out at 150, 56.8, 41.2, 525, 105, 700, 52.5 and 525 rounds a
+   * minute, down the list.
    * `npm run check` recomputes them from client/src/arsenal.js and fails if
    * the two ever disagree.
    *
@@ -68,6 +69,20 @@ export const CONFIG = {
                 spreadUpDeg: 7.1, perShot: 2, selfLoading: true },
     chaingun: { fireTics: 4,  mag: 50, reloadMs: 1500, pellets: 1,  spreadDeg: 5.6,  firstShotAccurate: true },
 
+    // MT_ROCKET: `20 * (P_Random()%8 + 1)` for being in the way of it, and
+    // then it goes off. P_RadiusAttack(128) is 128 where that happens and one
+    // less for every map unit from there, out to 3.9 metres at the scale the
+    // monsters are drawn to. So whoever it hits is dead, as in DOOM, and what
+    // keeps it honest is three to a magazine and a long time putting them in.
+    //
+    // In DOOM it hurts you as well, if you are that near. Not here: a living
+    // room is smaller than that, and there is nowhere to stand.
+    //
+    // `flies` is metres a second: 20 units a tic. It costs health when it gets
+    // there and not when it leaves.
+    rocket:   { fireTics: 20, mag: 3,  reloadMs: 2400, pellets: 1,  spreadDeg: 0,    firstShotAccurate: true,
+                damage: { unit: 20, steps: 8 }, flies: 21.25, blast: { damage: 128, reachM: 3.9 } },
+
     // S_PLASMA1 is 3 tics and A_ReFire cuts the 20-tic frame after it short
     // while the trigger is held, so this is DOOM's fastest weapon — 11.7
     // shots a second against the chaingun's 8.75. The plasma ball is a
@@ -85,6 +100,18 @@ export const CONFIG = {
     // two seconds of standing there reloading.
     plasma:   { fireTics: 3,  mag: 30, reloadMs: 2000, pellets: 1,  spreadDeg: 0,    firstShotAccurate: true,
                 damage: { unit: 5, steps: 8 } },
+
+    // MT_BFG: `100 * (P_Random()%8 + 1)` for being in the way of the ball, and
+    // sixteen tics after it lands A_BFGSpray draws forty lines out from whoever
+    // fired it, ninety degrees across, and each does fifteen dice of eight to
+    // the first thing it meets. Everybody you can see, in other words.
+    //
+    // It takes thirty tics of the forty to come out, and those are not hidden
+    // like the wait of the others: they are the weapon. One to a magazine,
+    // because in DOOM each costs forty cells.
+    bfg:      { fireTics: 40, mag: 1,  reloadMs: 3000, pellets: 1,  spreadDeg: 0,    firstShotAccurate: true,
+                damage: { unit: 100, steps: 8 }, flies: 26.56,
+                sweep: { lines: 40, acrossDeg: 90, dice: 15, sides: 8, afterMs: 457 } },
 
     // A_Saw, twice per eight tics. `2 * (P_Random()%10 + 1)` is 2 to 20 a
     // hit — weak alone, and it lands nearly nine times a second.

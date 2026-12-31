@@ -462,7 +462,7 @@ recarrega, Shift mira.
 ## Arquitetura
 
 ```
-shared/      config e protocolo, usados pelos dois lados sem duplicar número
+shared/      config, protocolo e as contas da explosão, usados pelos dois lados sem duplicar número
 server/      HTTP estático + WebSocket na mesma porta; vida, munição e placar
 client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   detector.worker.js   detecção de pessoa, fora do thread de render
@@ -470,11 +470,11 @@ client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   scan.js              a gravação de uma pessoa, antes da partida
   who.js               qual dos jogadores é quem está na mira, ou nenhum
   hitbox.js            caixa da pessoa -> zona atingida
-  arsenal.js           as seis armas como dado: quadros, tics, sons, recarga
+  arsenal.js           as oito armas como dado: quadros, tics, sons, recarga
   doom-weapon.js       a arma na tela: máquina de estados e composição
   crosshair.js         a mira, no mesmo canvas da arma
   view.js              quanto da página está à mostra, e onde fica a mira
-  bolts.js             as bolas de plasma, voando até o ponto da mira
+  bolts.js             o que sai voando: plasma, foguete e a bola da BFG, e como estoura
   flow.js              o que vem depois do que: início, arma, sala, gravação, partida, fim
   saved.js             o que o celular lembra: nome, arma e mão
   screens.js           essas telas
@@ -609,6 +609,13 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_espera.js` e `_mira_espera_tela.js` | esperar de arma na mão: o que funciona, o que não vai para o servidor, e se cabe |
 | `_mira_menu_vivo.js` | a tela de início se mexendo, em sete telas: o que muda, quanto custa, e os prints |
 | `_mira_luta.js` | a luta dos soldados quadro a quadro, no motor do Safari, e parada com "reduzir movimento" |
+| `_mira_escolha.js` e `_mira_escolha_wk.js` | a escolha de arma em nove telas, e no motor do Safari: se cabe sem rolar, folga em volta de cada figura |
+| `_mira_previa.js` | o tiro de experiência na tela de escolha, quadro a quadro |
+| `_mira_pve_area.js` e `_mira_oito.js` | foguete e BFG nos monstros, e as oito armas com o botão de verdade |
+| `_mira_duelo_area.js` e `_mira_dois_area.js` | foguete e BFG num duelo de três, e entre dois navegadores que se enxergam |
+| `_mira_area.mjs` | as regras da explosão direto no código do servidor: quem leva, quanto e quando |
+| `_mira_cantos.js` | pausar, esperar o duelo e chegar alguém, com a BFG carregando |
+| `_mira_igual.js` | se as armas antigas continuam no mesmo lugar da versão que está no ar, quadro a quadro |
 | `_mira_icone.js` | a janela que cresce depois de aberta pelo ícone, em seis telas, e se tudo chega embaixo |
 | `_mira_economia.js` | a câmera que vai devagar, volta, e a que se recusa |
 | `_mira_luz.js` e `_mira_chega.js` | reconhecer contra a luz, e quem vem de longe para perto |
@@ -664,29 +671,54 @@ Se a imagem inteira tremer (e não só a arma), é o sensor do aparelho:
 game.look.smoothing = 0.35   // 0 = cru, responde na hora
 ```
 
-## Seis armas, e a escolha fica salva
+## Oito armas, e a escolha fica salva
 
-A lista vive em `DOOM_WEAPONS`, em `client/src/arsenal.js`, e a tela
-inicial se monta a partir dela: radio de verdade por baixo, chip desenhado por
-cima, e a escolha vai pro `localStorage`. `?gun=NOME` na URL ganha da escolha
-salva, senão um link que nomeia arma carrega calado o que o celular escolheu
-da última vez.
+A lista vive em `DOOM_WEAPONS`, em `client/src/arsenal.js`, e a tela de escolha se
+monta a partir dela, na ordem de `WEAPON_KEYS`, em `stats.js`. A escolha vai para o
+`localStorage`. `?gun=NOME` na URL ganha da escolha salva, senão um link que nomeia
+arma carrega calado o que o celular escolheu da última vez.
 
-| chave | arma | tipo |
-| --- | --- | --- |
-| `pistol` | pistola | hitscan |
-| `shotgun` | espingarda | hitscan, 7 chumbos |
-| `ssg` | espingarda dupla | hitscan, 20 chumbos |
-| `chaingun` | metralhadora | hitscan |
-| `plasma` | rifle de plasma | projétil, dá para ver voando |
-| `chainsaw` | motosserra | corpo a corpo |
+| chave | arma | tipo | dano |
+| --- | --- | --- | --- |
+| `pistol` | pistola | hitscan | 5 a 15 |
+| `shotgun` | espingarda | hitscan, 7 chumbos | 5 a 15 cada |
+| `ssg` | espingarda dupla | hitscan, 20 chumbos | 5 a 15 cada |
+| `chaingun` | metralhadora | hitscan | 5 a 15 |
+| `rocket` | lança-foguetes | projétil que explode | 20 a 160, mais 128 da explosão |
+| `plasma` | rifle de plasma | projétil, dá para ver voando | 5 a 40 |
+| `bfg` | BFG 9000 | carrega, solta uma bola e varre a frente | 100 a 800, e a varredura |
+| `chainsaw` | motosserra | corpo a corpo | 2 a 20 |
 
-O DOOM tem nove. As três que faltam são o soco, o lança-foguetes e a BFG9000.
-O soco é a motosserra fraca. As outras duas são definidas por **dano em área**
-— o foguete explode num raio, a BFG dispara quarenta traçados invisíveis em
-tudo à frente — e para isso o servidor precisaria saber onde cada jogador está
-em relação aos outros. Hoje ele só sabe "A atirou em B". Sem esse modelo um
-foguete vira uma espingarda dupla mais lenta, que é perder a arma inteira.
+O DOOM tem nove. A que falta é o soco, que é a motosserra fraca e foi tirado do jogo.
+
+### Dano em área: o foguete e a BFG
+
+As duas ficaram de fora por meses porque são definidas por acertar quem **não** está
+na mira, e o servidor só sabia "A atirou em B". O que mudou foi o jogo passar a saber
+quem é quem na câmera (`who.js`). Agora o tiro leva uma lista curta: quem mais está
+por perto, e a que distância. O celular diz onde cada um está; quanto custa e se vale,
+quem decide é o servidor.
+
+**Foguete.** `P_RadiusAttack(128)`: 128 no centro e um a menos por unidade do mapa, até
+3,9 m. Quem é atingido em cheio cai sempre, como no DOOM. Quem está a um metro perde
+95. Quem atira não se machuca, e isso não é DOOM: lá há espaço para se afastar, numa
+sala não há.
+
+**BFG.** O tiro sai 30 tics depois do toque (0,86 s), com o som subindo, e vai para onde
+a mira estiver nessa hora. Dezesseis tics depois da bola chegar, `A_BFGSpray` traça
+quarenta linhas em noventa graus a partir de quem atirou, e cada uma faz quinze dados
+de oito no primeiro que encontrar. Um tiro por pente, 4,1 s de um ao outro.
+
+- **O dano chega com o projétil.** O servidor espera o tempo de voo e só então tira a
+  vida, senão alguém caía com o foguete ainda no meio da sala. Nesse meio tempo a
+  pessoa pode ter saído, caído ou renascido, e ele confere tudo de novo na hora.
+- **Só entra na lista quem o jogo tem certeza de quem é** (`who.sureOfThem`). Quem está
+  na mira foi escolhido por uma pessoa que está vendo; os outros não, e um deles pode
+  ser uma criança que entrou na sala.
+- **Errar também explode.** Sem ninguém na mira ele vai até o chão, se a câmera aponta
+  para baixo, ou até uma parede a 7 m. Nenhum celular sabe onde fica a parede.
+- **As contas são de `shared/blast.js`**, porque o servidor faz com pessoas e o celular
+  com monstros. Entre os monstros, quem está atrás de outro não leva a varredura.
 
 Cada entrada carrega a tabela de estados da arma — os quadros de tiro com
 seus tics, os quadros de clarão, o som do tiro e os sons de meio de sequência.
@@ -713,12 +745,14 @@ entre o cano e a mira, num celular de 390x844:
 | metralhadora | 2 | 0 | 0 | 0 |
 | rifle de plasma | 1 | 9 | 0 | 0 |
 | motosserra | 38 | não mira | 2 | não mira |
+| foguete e BFG | | | 0 | 0 |
 
 A causa era uma correção minha. Para a animação inteira caber na tela, o
 código deslizava a arma de lado até o quadro mais largo entrar, e quem pagava
 era a pontaria. A regra se inverteu: o eixo do cano é fixo no centro e quem
 cede é o quadro largo. `axis` em cada arma é onde o cano está no espaço de 320
-do DOOM, medido no sprite. Todas as armas de fogo do WAD apontam para x = 161;
+do DOOM, medido no sprite. As armas de fogo do WAD apontam para x = 161, o foguete
+para 160,5 e a BFG para 160;
 a motosserra é a única desenhada fora do meio, e o eixo dela é a lâmina vista
 de frente, nos quadros em que corta.
 
@@ -736,13 +770,20 @@ gerado e a correção sumiria na próxima leitura do WAD.
 
 A tela de escolha já teve grade, grade paginada e carrossel de cartas. Agora a
 arma está na sua mão, no lugar e no tamanho em que vai ficar na partida, e a
-escolha é uma fila de seis silhuetas. Tocou numa, ela sobe e dá um tiro: o que se
-quer saber de uma arma é como ela é e como soa.
+escolha são oito figuras. Tocou numa, ela sobe e dá um tiro: o que se quer saber de
+uma arma é como ela é, como soa e o que faz. O foguete voa e explode, a BFG carrega e
+solta, no meio do espaço livre entre o cano e o que está em cima dele.
+
+Em pé são quatro colunas de duas, e cada arma de baixo é a irmã maior da de cima.
+Deitado é uma fila só, ao lado do botão de voltar. Nada rola. Cada coluna tem a largura
+do que mora nela, porque um lança-foguetes tem três vezes a largura de uma pistola, e
+`fitGuns`, em `screens.js`, acha o maior ponto que serve para todas ao mesmo tempo.
 
 Do lado ficam três números, tirados da mesma tabela que o servidor usa: dano,
-tiros por segundo e quanto da força sobra a 10 m.
+tiros por segundo e quanto da força sobra a 10 m. Onde há coisa melhor a dizer, o
+terceiro muda: o alcance da motosserra, os metros da explosão, e "todos à sua frente".
 
-### O que as duas últimas obrigaram a generalizar
+### O que o plasma e a motosserra obrigaram a generalizar
 
 O plasma e a motosserra não couberam nas regras que serviam para quatro, e
 cada uma quebrou uma suposição diferente:
@@ -821,6 +862,8 @@ que tem em pé. Duas coisas devolveram o que faltava:
 | metralhadora | 51 | 78% | 101% | 100% |
 | rifle de plasma | 64 | 67% | 81% | 100% |
 | motosserra | 98 | 49% | 55% | 73% |
+| lança-foguetes | 64 | | 81% | 100% |
+| BFG 9000 | 68 | | 76% | 98% |
 
 As porcentagens são da bancada, contra o tamanho da mesma arma em pé no mesmo
 modo. Tela cheia é o jogo aberto pelo ícone da Tela de Início, sem as barras do

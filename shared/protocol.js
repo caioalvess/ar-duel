@@ -25,18 +25,22 @@ export const C2S = {
   AGAIN: 'a',     // { t }  everybody to be recorded again
   BUSY: 'b',      // { t, on }  recording somebody who is not playing: wait for me
   INPUT: 'i',     // { t, h (compass heading, degrees), u (tilt, degrees up) }
-  FIRE: 'f',      // { t, v (the player it was aimed at, if any), z (body zone), d (decimetres), a (aimed) }
+  FIRE: 'f',      // { t, v (the player it was aimed at, if any), z (body zone), d (decimetres), a (aimed), o (others it gets to) }
   RELOAD: 'r',    // { t }
   RESPAWN: 'R',   // { t }  the screen was touched once the time was up
   PONG: 'p',      // { t, c (client stamp) }
 };
+
+// `o` is for the two that do not stop at one: [[id, decimetres], ...], from where
+// it goes off, or from the gun for the one that sweeps. `d` is then how far off
+// that is, whether or not there was anybody there.
 
 export const S2C = {
   WELCOME: 'w',   // { t, id, key, now, cfg, you, players }
   SNAPSHOT: 's',  // { t, now, p: [[id, hp, flags, kills, deaths, heading, tilt], ...] }
   PLAYER: 'J',    // { t, player }  somebody is new here, or something about them is
   LEFT: 'L',      // { t, id }
-  HIT: 'H',       // { t, by, on, dmg, n (projectiles that landed), hp, zone, kill, heading }
+  HIT: 'H',       // { t, by, on, dmg, n (projectiles that landed), hp, zone, kill, heading, boom (it went off) }
   DIED: 'D',      // { t, id, by, respawnIn, killerName, victimName }
   SPAWN: 'R',     // { t, id, hp }
   AMMO: 'A',      // { t, ammo, reloadIn (milliseconds left, 0 for not reloading) }

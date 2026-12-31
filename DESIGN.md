@@ -174,6 +174,9 @@ sangue são dois vermelhos, por isso ela tem a segunda folha de tinta embaixo.
 - O tutorial dele são três desenhos e uma frase em cada. Nos desenhos vale a regra
   do jogo: só é laranja o que a pessoa vai apertar. Atrás, o menu com um ponto sim
   e outro não apagado. Cabe inteiro, sem rolar, em 844×280.
+- As oito armas cabem numa olhada, sem rolar: quatro colunas em pé, uma fila deitado.
+  O ponto do desenho é o mesmo em todas, então a maior é maior mesmo, e em volta de
+  cada uma sobra pelo menos a espessura da borda do botão.
 - O tiro é a tela inteira. Sem giroscópio a tela é o que gira você, e aí existe
   um botão `Fogo`.
 - Cada aviso tem um canto: placar à esquerda, quem caiu à direita, conexão
@@ -211,6 +214,11 @@ as barras abertas), 844×390 e 390×844 (pelo ícone da tela de início), 390×6
   mira é só o demônio, que veio morder.
 - Nada é repintado para ficar igual. Peça nova que mora na tela da arma passa pelo
   `Sheet`; camada que esvazia some.
+- **Escolher uma arma é dar um tiro com ela**, com o que sai do cano à vista. A
+  explosão fica entre o cano e o que está em cima dele, atrás dos botões e nunca na
+  frente.
+- Clarão de arma que não para de atirar é apertado até caber embaixo da mira. O da
+  BFG, que é um tiro a cada quatro segundos, queima inteiro.
 - Com "reduzir movimento" ligado, a tela de início inteira fica parada (portal, monstros e soldados) e as
   animações da página somem.
 

@@ -285,11 +285,14 @@ export class Net {
    *   phone reports about its own camera — the server cannot see through
    *   it. What it buys is a tighter cone, never a hit: the shot still has
    *   to land on a body the server agrees is there.
+   * @param {[number, number][]} [others] who else it gets to, and how far off
+   *   in metres, for the two that do not stop at one
    */
-  sendFire(who, zone, dist, aimed) {
+  sendFire(who, zone, dist, aimed, others = []) {
     const msg = { t: C2S.FIRE, z: zone, d: dist ? Math.round(dist * 10) : 0 };
     if (who !== null) msg.v = who;
     if (aimed) msg.a = 1;
+    if (others.length) msg.o = others.map(([id, metres]) => [id, Math.round(metres * 10)]);
     this._send(msg);
   }
 

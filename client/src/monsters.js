@@ -947,6 +947,44 @@ export class Monsters {
     return best;
   }
 
+  /** Whoever is within so many metres of a place, and how far each is from
+   *  it: along the floor, and from their edge and not their middle. */
+  near(at, reachM) {
+    return this.live.flatMap((m) => {
+      if (m.state === 'death') return [];
+      const metres = Math.max(0, Math.hypot(m.x - at.x, m.z - at.z) - m.spec.radius * UNIT_M);
+      return metres < reachM ? [[m, metres]] : [];
+    });
+  }
+
+  /**
+   * A_BFGSpray: so many lines out from where you are, and what each of them
+   * meets first. Nobody is hit through somebody else.
+   *
+   * @returns {Map<object, number>} how many of the lines each of them got
+   */
+  swept(eye, dir, { lines, acrossDeg }) {
+    const standing = this.live.filter((m) => m.state !== 'death').map((m) => {
+      const [x, z] = [m.x - eye.x, m.z - eye.z];
+      const far = Math.hypot(x, z);
+      return { m, far, at: Math.atan2(x, -z), half: Math.atan2(m.spec.radius * UNIT_M, far) };
+    }).sort((a, b) => a.far - b.far);
+    const middle = Math.atan2(dir.x, -dir.z);
+    const got = new Map();
+    for (let i = 0; i < lines; i++) {
+      const line = middle + (((i + 0.5) / lines - 0.5) * acrossDeg * Math.PI) / 180;
+      const met = standing.find(({ at, half }) => Math.abs(Math.atan2(Math.sin(line - at), Math.cos(line - at))) <= half);
+      if (met) got.set(met.m, (got.get(met.m) || 0) + 1);
+    }
+    return got;
+  }
+
+  /** Where the middle of one of them is, in the room. */
+  middleOf(m) {
+    const off = this.offsets[m.spec.prefix + 'a1'];
+    return new Vector3(m.x, m.y + (off.top - off.h / 2) * UNIT_M, m.z);
+  }
+
   hurt(m, amount) {
     if (!m || m.state === 'death') return false;
     m.hp -= amount;

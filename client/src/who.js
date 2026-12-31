@@ -250,6 +250,7 @@ export class Who {
         best = held;
         body.who = r.id;
       }
+      body.odds = best;
       track.who = body.who;
       if (body.who !== null) this._learn(body, rivals.find((r) => r.id === body.who), facing(body));
     }

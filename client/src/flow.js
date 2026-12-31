@@ -46,6 +46,8 @@ export class Flow {
     this.game = game;
     this.screens = new Screens();
     this.weapon = weapon;
+    /** What stands over a gun that is being chosen. */
+    this.above = () => this.screens.above();
     this.mode = 'pve';
     /** Where the weapon screen goes back to. */
     this.from = 'home';
@@ -185,7 +187,7 @@ export class Flow {
     this.screens.trouble('');
     this.screens.setGunsButton(from === 'lobby' ? 'Usar esta' : 'Jogar');
     this.screens.show('guns');
-    this.game.behind(this.weapon);
+    this.game.behind(this.weapon, { above: this.above });
     shown().then(() => this.game.loadWeaponSfx(this.weapon));
   }
 
@@ -195,10 +197,10 @@ export class Flow {
     keep('gun', key);
     this.screens.setWeapon(key);
     if (!show) return;
-    await Promise.all([this.game.behind(key), this.game.loadWeaponSfx(key)]);
+    await Promise.all([this.game.behind(key, { above: this.above }), this.game.loadWeaponSfx(key)]);
     clearTimeout(this._try);
     this._try = setTimeout(() => {
-      if (this.screens.now === 'guns' && this.weapon === key) this.game.blank(key);
+      if (this.screens.now === 'guns' && this.weapon === key) this.game.blank(key, true);
     }, 560);
   }
 

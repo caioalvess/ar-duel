@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { blastAt, linesOn, sweepRoll } from '../shared/blast.js';
 import { CONFIG } from '../shared/config.js';
 import { C2S, S2C, FLAG, REPLACED, STAGE } from '../shared/protocol.js';
 
@@ -76,6 +77,8 @@ const TICK_MS = 1000 / CONFIG.tickRate;
 // than the network jitter between them, or it eats legitimate shots.
 const fireGraceOf = (gun) => Math.max(40, gun.fireTics * TIC_MS * 0.45);
 const RELOAD_GRACE_MS = 120;
+/** Further than anything here flies, whatever a phone says. */
+const MOST_M = 20;
 
 /** For whoever goes in without typing one. The number is the seat they took. */
 const nameFor = (slot) => `Jogador ${slot + 1}`;
@@ -429,19 +432,14 @@ export class Room {
       this.tellAmmo(p);
     }
 
-    // The camera had nobody under the crosshair, or nobody who is playing.
-    if (!msg.v) return;
+    if (gun.flies) {
+      this.goOff(p, gun, msg);
+      return;
+    }
 
-    const target = this.rivals(p).find((o) => o.id === msg.v);
+    // The camera had nobody under the crosshair, or nobody who is playing.
+    const target = this.struck(p, msg.v);
     if (!target) return;
-    if (!target.alive) {
-      this.send(p, { t: S2C.NOHIT, why: 'down' });
-      return;
-    }
-    if (now < target.invulnUntil) {
-      this.send(p, { t: S2C.NOHIT, why: 'spawn' });
-      return;
-    }
 
     // A melee weapon only reaches as far as it reaches. Checked here and
     // not on the phone for the same reason everything else is: the phone
@@ -459,7 +457,76 @@ export class Room {
     const hits = pelletsOnTarget(gun, (msg.d || 0) / 10, firstShot, !!msg.a);
     let raw = 0;
     for (let i = 0; i < hits; i++) raw += rollFor(gun);
-    const dmg = Math.max(1, Math.round(raw * mult));
+    this.hurt(p, target, Math.max(1, Math.round(raw * mult)), { n: hits, zone });
+  }
+
+  /** Whoever a shot was aimed at, if anything can be done to them: and if not,
+   *  the one who fired is told why. */
+  struck(p, id) {
+    if (!id) return null;
+    const target = this.rivals(p).find((o) => o.id === id);
+    if (!target) return null;
+    if (!target.alive) {
+      this.send(p, { t: S2C.NOHIT, why: 'down' });
+      return null;
+    }
+    if (Date.now() < target.invulnUntil) {
+      this.send(p, { t: S2C.NOHIT, why: 'spawn' });
+      return null;
+    }
+    return target;
+  }
+
+  /**
+   * A shot that is on its way, and goes off when it gets there.
+   *
+   * It costs health then and not before, or on the phone of whoever fired it
+   * somebody would fall with the rocket still half way across the room. Which
+   * part of them it hit is not asked: there is no such thing as a rocket in
+   * the leg.
+   */
+  goOff(p, gun, msg) {
+    const target = this.struck(p, msg.v);
+    const near = this.othersIn(p, msg);
+    const fliesMs = (Math.min(MOST_M, Math.max(0, (msg.d || 0) / 10)) / gun.flies) * 1000;
+
+    /** Once it is there, only whoever still can be, and by somebody still here. */
+    const hurt = (o, dmg) => {
+      const here = this.players.get(p.id) === p && p.playing && this.players.get(o.id) === o;
+      if (!here || !o.playing || !o.alive || Date.now() < o.invulnUntil || dmg < 1) return;
+      this.hurt(p, o, dmg, { boom: true });
+    };
+
+    setTimeout(() => {
+      if (target) hurt(target, rollFor(gun) + (gun.blast ? gun.blast.damage : 0));
+      if (gun.blast) for (const [o, metres] of near) hurt(o, blastAt(gun.blast, metres));
+    }, fliesMs);
+
+    if (!gun.sweep) return;
+    setTimeout(() => {
+      for (const [o, metres] of near) {
+        let dmg = 0;
+        for (let i = linesOn(gun.sweep, metres, CONFIG.bodyHalfWidthM); i > 0; i--) dmg += sweepRoll(gun.sweep);
+        hurt(o, dmg);
+      }
+    }, fliesMs + gun.sweep.afterMs);
+  }
+
+  /** The others a phone says it gets to, and how far off each is. */
+  othersIn(p, msg) {
+    if (!Array.isArray(msg.o)) return [];
+    const near = new Map();
+    for (const it of msg.o.slice(0, P.maxPlayers)) {
+      const [id, dm] = Array.isArray(it) ? it : [];
+      const o = id !== msg.v && this.rivals(p).find((r) => r.id === id);
+      if (o && Number.isFinite(dm)) near.set(o, Math.max(0, dm / 10));
+    }
+    return [...near];
+  }
+
+  /** Health off somebody, and everybody told who has to be. */
+  hurt(p, target, dmg, { n = 1, zone = 'body', boom = false }) {
+    const now = Date.now();
     target.hp -= dmg;
 
     const payload = {
@@ -471,11 +538,12 @@ export class Room {
       // per bullet, so the shooter's screen needs the count and not just
       // the sum — a shotgun that connects with six pellets should look like
       // six, not like one big hit.
-      n: hits,
+      n,
       hp: Math.max(0, target.hp),
       zone,
       kill: target.hp <= 0,
       heading: p.heading,          // lets the victim see which way it came from
+      ...(boom ? { boom } : {}),
     };
     this.send(p, payload);
     this.send(target, payload);

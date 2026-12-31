@@ -511,7 +511,9 @@ h1 {
   paint-order: stroke fill;
 }
 
-#gun-tabs { position: absolute; display: grid; gap: 6px; }
+/* Each column as wide as what lies in it, and what is left over shared out
+   between them: screens.js works out how large that leaves the guns. */
+#gun-tabs { position: absolute; display: grid; gap: 6px; justify-content: stretch; }
 
 #gun-tabs button {
   position: relative;
@@ -840,7 +842,8 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   #full li { display: grid; align-content: start; gap: 8px; }
 
   #gun-title { top: calc(var(--view-y) + var(--view-h) * .45); }
-  #gun-tabs { left: 50%; top: var(--top); translate: -50% 0; grid-template-columns: repeat(6, clamp(66px, 11.6vw, 98px)); }
+  /* From the way back to the other edge: with it, the whole of the top. */
+  #gun-tabs { left: max(calc(var(--left) + 58px), calc(50% - 400px)); right: max(var(--right), calc(50% - 400px)); top: var(--top); grid-template-columns: repeat(8, auto); }
   #gun-stats { left: var(--left); bottom: var(--bottom); }
   #gun-go { right: var(--right); bottom: var(--bottom); width: 190px; }
 
@@ -991,10 +994,11 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   #guns { display: grid; align-content: start; gap: var(--gap); padding: calc(var(--top) + 62px) var(--right) 0 var(--left); --gap: 10px; }
   #gun-tabs, #gun-stats, #gun-go { position: static; }
   #gun-title { top: calc(var(--top) + 62px + var(--tab) * 2 + 6px + 10px + var(--title) / 2); }
-  #gun-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #gun-tabs { min-width: 0; grid-template-columns: repeat(4, auto); }
   #gun-stats { margin-top: calc(var(--title) + var(--gap)); grid-template-columns: repeat(3, 1fr); }
   #gun-stats div { display: grid; align-content: start; justify-self: stretch; gap: 0; font-size: 20px; }
-  #gun-stats dt { order: 0; }
+  /* Two lines whether it takes them or not, or the button under it moves. */
+  #gun-stats dt { order: 0; min-height: 2lh; }
   #gun-stats dd { order: -1; }
 
   .sheet {

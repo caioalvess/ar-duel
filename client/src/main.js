@@ -1,7 +1,8 @@
+import { blastAt, sweepRoll } from '/shared/blast.js';
 import { CONFIG } from '/shared/config.js';
 import { World } from './world.js';
 import { DoomWeapon, DOOM_WEAPONS, DOOM_DEFAULT } from './doom-weapon.js';
-import { TIC_MS, UNIT_M, noisesOf, shotsPerPull, soundsOf } from './arsenal.js';
+import { TIC_MS, UNIT_M, chargeTics, noisesOf, shotsPerPull, soundsOf } from './arsenal.js';
 import { Crosshair } from './crosshair.js';
 import { Curtain } from './curtain.js';
 import { drawAgain } from './ink.js';
@@ -58,6 +59,11 @@ const ZERO_DRIFT = { dx: 0, dy: 0 };
 const clampRad = (a) => Math.max(-1.22, Math.min(1.22, a));
 /** How far off somebody is taken to be when the picture cannot say. */
 const SOMEBODY_M = 2.5;
+/** And a wall, for what goes off when it gets to one. No phone can see how far
+ *  the wall is, and a room is about this big. */
+const WALL_M = 7;
+/** How far into the menus' room a gun is tried out. */
+const TRIAL_M = 4.6;
 
 const between = ([near, far]) => near + Math.random() * (far - near);
 
@@ -304,6 +310,7 @@ class Game {
       }
       if (m.on === this.net.id) {
         this.hp = m.hp;
+        if (m.boom) this.sfx.play('boom');
         this.stung(this.bearingFromHeading(m.heading), m.dmg);
       }
     };
@@ -438,7 +445,8 @@ class Game {
     // longer than its pictures, and nothing should wait long for them.
     const sounds = this.loadWeaponSfx(weapon);
     const wanted = [this.weapon.load(weapon), this.blood.load()];
-    if (DOOM_WEAPONS[weapon].projectile) wanted.push(this.bolts.load());
+    const { projectile } = DOOM_WEAPONS[weapon];
+    if (projectile) wanted.push(this.bolts.load(projectile.kind));
     if (mode === 'pve') wanted.push(this.monsters.load());
     else wanted.push(this.curtain.load());
     await Promise.all(wanted.map((w) => w.catch((e) => console.error(e))));
@@ -482,6 +490,7 @@ class Game {
     this.reloading = false;
     this.wantReload = false;
     this.nextShotAt = 0;
+    this.charging = null;
     this.burst = 0;
     this.refire = 0;
     this.aim = null;
@@ -737,9 +746,14 @@ class Game {
    * @param {string|null} weapon in hand, or null for none
    * @param {boolean} [cross] with the crosshair over it
    * @param {Function|null} [gate] where on the page a portal is standing
+   * @param {Function|null} [above] how far down it whatever stands over the
+   *   gun reaches, when there is something
    */
-  async behind(weapon, { cross = false, gate = null } = {}) {
-    this.scenery = { weapon, cross, gate };
+  async behind(weapon, { cross = false, gate = null, above = null } = {}) {
+    this.scenery = { weapon, cross, gate, above };
+    this.trial = null;
+    this.bolts.clear();
+    this.sfx.stop('burst');
     if (weapon) await this.bring(weapon);
     else this.weapon.lower(this.now);
   }
@@ -750,7 +764,11 @@ class Game {
    * screen without one, or somebody may have gone on to the screen that has.
    */
   async bring(weapon) {
-    if (this.weapon.asked !== weapon) await this.weapon.load(weapon).catch((e) => console.error(e));
+    const { projectile } = DOOM_WEAPONS[weapon];
+    const wanted = [];
+    if (this.weapon.asked !== weapon) wanted.push(this.weapon.load(weapon));
+    if (projectile) wanted.push(this.bolts.load(projectile.kind));
+    await Promise.all(wanted).catch((e) => console.error(e));
     if (this.playing || this.scenery.weapon !== weapon || this.weapon.key !== weapon) return;
     if (!this.weapon.up) this.weapon.raise(this.now);
   }
@@ -764,13 +782,35 @@ class Game {
    * bringing it up while this is still going.
    *
    * @param {string} key the weapon that was chosen, here yet or not
+   * @param {boolean} [seen] and what comes out of it is to be seen, too
    */
-  blank(key) {
+  blank(key, seen = false) {
+    const spec = DOOM_WEAPONS[key];
     navigator.vibrate?.(14);
-    this.sfx.run(noisesOf(DOOM_WEAPONS[key]), 'click');
+    this.sfx.run(noisesOf(spec), 'click');
+    this.trial = null;
     if (!this.weapon.up) return;
     this.weapon.fire(this.now, true, true);
     this.crosshair.kick(this.now);
+    if (seen && spec.projectile) this.trial = { at: this.now + chargeTics(spec) * TIC_MS };
+  }
+
+  /** What the gun being tried out lets go of, once it is time to. */
+  tryOut(now) {
+    if (this.trial && now >= this.trial.at) {
+      this.trial = null;
+      // Half way between the end of the barrel and what is over it, which is
+      // all of it that anybody can see: a place on the page, as a way to look
+      // from the middle of the lens.
+      const { weapon, world: { camera } } = this;
+      const top = this.scenery.above?.() ?? view.y;
+      const at = (top - view.y + weapon.muzzleY / weapon.dpr) / 2;
+      SHOT_DIR.set(0, (view.eye - at) / this.lensPx(), -1).normalize().applyQuaternion(camera.quaternion);
+      // Nothing is drawn in the room from here, so nothing else has.
+      camera.updateMatrixWorld();
+      this.launch(TRIAL_M, { dir: SHOT_DIR });
+    }
+    this.bolts.update(now);
   }
 
   /**
@@ -791,18 +831,19 @@ class Game {
       ...(spec.missSfx ? { miss: spec.missSfx } : {}),
       ...(spec.idleSfx ? { idle: spec.idleSfx } : {}),
       ...(spec.upSfx ? { up: spec.upSfx } : {}),
+      ...(spec.projectile ? { burst: spec.projectile.sfx } : {}),
     };
     if (!match) return this.sfx.loadDoom(own);
     return this.sfx.loadDoom({
       ...own,
-      ...(spec.projectile ? { burst: 'dsfirxpl' } : {}),
       hurt: 'dsplpain',
       die: 'dspldeth',
       hit: 'dsoof',
       head: 'dsplpain',
       kill: 'dspldeth',
       spawn: 'dsitemup',
-      ...(this.mode === 'pve' ? Monsters.soundMap() : {}),
+      // Somebody else's rocket, on whoever it was for.
+      ...(this.mode === 'pve' ? Monsters.soundMap() : { boom: 'dsbarexp' }),
     });
   }
 
@@ -923,6 +964,34 @@ class Game {
   }
 
   /**
+   * Everybody else a shot gets to, for the two that do not stop at one: who,
+   * and how far off in metres, from where it goes off or from here.
+   *
+   * Only whoever it is well sure of. The one under the crosshair was aimed at
+   * by somebody who can see who it is; these were not, and one of them may be
+   * a child who walked in.
+   */
+  othersIn(aim) {
+    const { gun, tracker: t } = this;
+    if (!(gun.blast || gun.sweep) || t.age() > t.maxAge()) return [];
+    if (this.turnedAwayDeg !== null && this.turnedAwayDeg > V.maxTurnDeg) return [];
+    const f = this.focalPx();
+    const others = t.people.filter((body) => (
+      body.who !== null && body.who !== aim?.box.who && body.odds >= CONFIG.who.sureOfThem));
+    if (gun.sweep) {
+      const reach = V.reachM * Math.max(1, this.zoomNow);
+      return others.map((body) => [body.who, nearestOf(body, f), body]).filter(([, far]) => far <= reach);
+    }
+    const at = aim && this.placeOf(aim.box);
+    if (!at) return [];
+    return others.flatMap((body) => {
+      const place = this.placeOf(body);
+      const far = place ? Math.hypot(place.x - at.x, place.z - at.z) - CONFIG.bodyHalfWidthM : Infinity;
+      return far < gun.blast.reachM ? [[body.who, Math.max(0, far), body]] : [];
+    });
+  }
+
+  /**
    * How far a fixed point in the room has slid across the screen since a
    * reading was captured, in CSS pixels.
    *
@@ -1013,11 +1082,33 @@ class Game {
     const table = gun.damage || CONFIG.doomDamage;
     const roll = () => table.unit * (1 + Math.floor(Math.random() * table.steps));
 
-    const { projectile } = this.weapon.spec;
-    if (projectile) {
+    if (this.weapon.spec.projectile) {
       const m = this.foe;
-      this.launch(m ? this.monsters.distanceTo(m, cam) : 0, () => {
-        if (m && m.state !== 'death') this.strike(m, roll());
+      const far = m ? this.monsters.distanceTo(m, cam) : this.ahead();
+      // Where it was going when it left, which is where the lines go out too.
+      const dir = this.forward().clone();
+      this.launch(far, {
+        dir,
+        onArrive: () => {
+          const hits = m && m.state !== 'death' ? [[m, roll() + (gun.blast ? gun.blast.damage : 0)]] : [];
+          if (gun.blast) {
+            const at = m || dir.clone().multiplyScalar(far).add(cam.position);
+            for (const [o, metres] of this.monsters.near(at, gun.blast.reachM)) {
+              if (o !== m) hits.push([o, blastAt(gun.blast, metres)]);
+            }
+          }
+          this.strike(hits);
+        },
+        onAfter: () => {
+          const hits = [];
+          for (const [o, lines] of this.monsters.swept(cam.position, dir, gun.sweep)) {
+            let dmg = 0;
+            for (let i = 0; i < lines; i++) dmg += sweepRoll(gun.sweep);
+            hits.push([o, dmg]);
+            this.bolts.spark(this.last, this.monsters.middleOf(o), cam.position);
+          }
+          this.strike(hits);
+        },
       });
       return;
     }
@@ -1043,25 +1134,43 @@ class Game {
       taken.set(m, (taken.get(m) || 0) + roll());
       this.bleed(m, ox, oy, table);
     }
-    for (const [m, dmg] of taken) this.strike(m, dmg);
+    this.strike([...taken]);
   }
 
-  /** Damage to one of them, and everything that says it landed. */
-  strike(m, dmg) {
-    const killed = this.monsters.hurt(m, dmg);
+  /** Damage to some of them, and everything that says it landed. */
+  strike(hits) {
+    if (!hits.length) return;
+    let killed = false;
+    for (const [m, dmg] of hits) killed = this.monsters.hurt(m, dmg) || killed;
     this.crosshair.hit(this.last, killed ? 'kill' : '');
     navigator.vibrate?.(killed ? [30, 40, 30] : 12);
   }
 
-  /** Send a plasma ball down the line the crosshair is on. */
-  launch(dist, onArrive) {
-    SHOT_DIR.set(0, 0, -1).applyQuaternion(this.world.camera.quaternion);
+  /** The line the crosshair is on. */
+  forward() {
+    return SHOT_DIR.set(0, 0, -1).applyQuaternion(this.world.camera.quaternion);
+  }
+
+  /** How far a shot goes with nobody in the way, for one that goes off when it
+   *  stops: to the floor, if that is where it is headed, or to a wall. None of
+   *  the others stop at anything. */
+  ahead() {
+    if (!this.gun.blast && !this.gun.sweep) return 0;
+    const { y } = this.forward();
+    return Math.min(WALL_M, y < 0 ? this.world.camera.position.y / -y : Infinity);
+  }
+
+  /** Send whatever this gun fires on its way: see bolts.js. */
+  launch(dist, { dir = this.forward(), onArrive, onAfter } = {}) {
+    const { kind, unitsPerTic } = this.weapon.spec.projectile;
     this.bolts.fire({
+      name: kind,
       at: this.last,
-      dir: SHOT_DIR,
-      speed: this.weapon.spec.projectile.unitsPerTic * UNIT_M * (1000 / TIC_MS),
+      dir,
+      speed: unitsPerTic * UNIT_M * (1000 / TIC_MS),
       dist,
       onArrive,
+      onAfter,
     });
   }
 
@@ -1321,9 +1430,16 @@ class Game {
       u: this.dot,
       cone: this.lensPx() * weapon.dpr * Math.tan((spread * Math.PI) / 180),
       ready: weapon.up,
-      loading: this.loading(now),
+      loading: this.charged(now) ?? this.loading(now),
       mid: weapon.mid,
     });
+  }
+
+  /** How near the shot is, for one that has to charge, or null. */
+  charged(now) {
+    if (!this.charging) return null;
+    const { from, at } = this.charging;
+    return Math.min(0.999, Math.max(0, (now - from) / (at - from)));
   }
 
   /** How far through loading the weapon is, 0 to 1; 1 when it is not. */
@@ -1368,7 +1484,23 @@ class Game {
       this.burst = shotsPerPull(this.weapon.spec) - 1;
       this.refire = held ? this.refire + 1 : 0;
     }
-    if (!gun.infiniteAmmo) this.ammo -= cost;
+
+    // The gun is told whether there is anything there to bite, because A_Saw
+    // makes one noise in the air and another in somebody.
+    this.weapon.fire(at, this.crosshair.locked);
+    this.usedAt = now;
+    const wait = chargeTics(this.weapon.spec) * TIC_MS;
+    if (wait) this.charging = { from: at, at: at + wait };
+    else this.loose(now);
+  }
+
+  /**
+   * The shot itself: the moment the trigger goes, or, for one that charges,
+   * when that is done and wherever it is pointed by then.
+   */
+  loose(now) {
+    const { gun } = this;
+    if (!gun.infiniteAmmo) this.ammo -= gun.perShot || 1;
 
     // What the camera had under the crosshair when the trigger went down.
     // Refreshed by the frame loop just above this call, and held for a
@@ -1383,10 +1515,6 @@ class Game {
     // reaching the server.
     const aim = this.aim;
 
-    // The gun is told whether there is anything there to bite, because A_Saw
-    // makes one noise in the air and another in somebody.
-    this.weapon.fire(at, this.crosshair.locked);
-    this.usedAt = now;
     this.crosshair.kick(now);
     navigator.vibrate?.(14);
 
@@ -1396,11 +1524,13 @@ class Game {
     }
 
     if (this.waiting) {
-      if (this.weapon.spec.projectile) this.launch(0);
+      if (this.weapon.spec.projectile) this.launch(this.ahead());
       return;
     }
 
+    const others = this.othersIn(aim);
     if (aim) this.outThere(stage.w / 2, stage.h / 2, aim.distance || SOMEBODY_M, this.wound);
+    else if (others.length) { /* it was for them */ }
     else if (performance.now() - this.farAt < V.aimGraceMs) {
       this.hud.hint(this.ads.available && !this.ads.want ? 'Longe demais: aproxime a mira' : 'Longe demais', 1200);
     } else if (this.net.rivals().length) {
@@ -1408,9 +1538,22 @@ class Game {
       this.who.doubt();
     }
     else if (this.tracker.people.length) this.hud.hint('Ainda não tem mais ninguém no duelo', 1200);
-    if (this.weapon.spec.projectile) this.launch(aim ? aim.distance : 0);
+    const far = aim ? aim.distance : this.ahead();
+    if (this.weapon.spec.projectile) {
+      const places = gun.sweep ? others.map(([, metres, body]) => this.whereIs(body, metres)) : [];
+      this.launch(far, {
+        onAfter: () => { for (const at of places) this.bolts.spark(this.last, at, this.world.camera.position); },
+      });
+    }
     // The server decides whether this claim costs anybody health.
-    this.net.sendFire(aim ? aim.box.who : null, aim ? aim.zone : 'body', aim ? aim.distance : 0, this.aimed);
+    this.net.sendFire(aim ? aim.box.who : null, aim ? aim.zone : 'body', far, this.aimed, others);
+  }
+
+  /** The middle of somebody in the picture, as a place in the room. */
+  whereIs(body, metres) {
+    const d = this.aimDrift(this.tracker.poseAtRead);
+    const y = body.ends ? (body.ends.top + body.ends.feet) / 2 : body.shoulderMid.y;
+    return this.outThere(body.shoulderMid.x + d.dx, y + d.dy, metres);
   }
 
   // ---------------------------------------------------------------- frame
@@ -1463,6 +1606,7 @@ class Game {
     this.weapon.update(now);
     if (this.scenery.cross) this.drawCrosshair(now);
     this.weapon.show();
+    this.tryOut(now);
   }
 
   /** One frame of recording somebody: where it points, and how far it has got. */
@@ -1549,6 +1693,14 @@ class Game {
     if (this.reloading && nowMs >= this.reloadEndsAt) {
       this.reloading = false;
       this.ammo = this.gun.mag;
+    }
+    if (this.charging && !this.alive) {
+      // It goes down with whoever was holding it, and so does the whine.
+      this.charging = null;
+      this.sfx.stop('shot');
+    } else if (this.charging && nowMs >= this.charging.at) {
+      this.charging = null;
+      this.loose(nowMs);
     }
     if (this.input.wantsToFire(nowMs + this.held) || this.burst > 0) this.tryFire(nowMs);
     this.keepLoaded(nowMs);
