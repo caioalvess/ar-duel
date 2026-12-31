@@ -79,6 +79,13 @@ const PACE = 0.2;
 const STAND_S = [0.3, 1.5];
 const HOVER_S = [0, 0.4];
 
+/** Biters press closer to each other than DOOM lets them, whose radius for a
+ *  demon is twice as wide as the drawing of one. Any less and three of them
+ *  round somebody are one in sight and two off the sides of the screen. */
+const PACKED = 0.62;
+/** Off the ground when it is sent flying, in metres a second. */
+const HOP = 2.1;
+
 /** How near a lost soul gets, or how far past you, before it turns back. */
 const RUSH_ENDS_M = 0.8;
 /** And how long it takes to be in its place again. */
@@ -465,6 +472,8 @@ export class Monsters {
       /** Throwing itself at you, and then on its way back from there. */
       flight: null,
       back: null,
+      /** Sent flying: which way, how far, and how long it has been. */
+      thrown: null,
       hp: spec.hp,
       x,
       z,
@@ -649,7 +658,8 @@ export class Monsters {
       }
     }
 
-    if (m.state === 'rush') this.rush(m, dt);
+    if (m.thrown) this.slide(m, dt);
+    else if (m.state === 'rush') this.rush(m, dt);
     else if (m.back) this.flyBack(m, dt);
     else if (m.state === 'walk' && !m.coming && !m.falling) {
       m.rest -= dt;
@@ -705,7 +715,9 @@ export class Monsters {
     // The frame clock. Negative tics mean the last frame of a death, which
     // DOOM holds forever; here it holds until the corpse is cleared.
     const [, tics] = m.seq[Math.min(m.step, m.seq.length - 1)];
-    if (tics > 0) {
+    // In the air it goes on looking the way it did when it was hit.
+    if (m.thrown && m.state === 'pain') m.t = 0;
+    else if (tics > 0) {
       m.t += dt;
       while (m.t >= tics * TIC) {
         m.t -= tics * TIC;
@@ -744,7 +756,7 @@ export class Monsters {
       const ox = m.x - o.x;
       const oz = m.z - o.z;
       const gap = Math.hypot(ox, oz);
-      const want = (m.spec.radius + o.spec.radius) * UNIT_M;
+      const want = (m.spec.radius + o.spec.radius) * UNIT_M * (m.spec.hold || o.spec.hold ? 1 : PACKED);
       if (gap > 0.001 && gap < want) {
         const push = (want - gap) * 0.5;
         m.x += (ox / gap) * push;
@@ -752,7 +764,7 @@ export class Monsters {
       }
     }
 
-    if (m.state === 'walk' || m.falling) this.setFrame(m);
+    if (m.state === 'walk' || m.falling || m.thrown) this.setFrame(m);
   }
 
   /** Is it in the picture, near enough to see it coming? */
@@ -977,6 +989,53 @@ export class Monsters {
       if (met) got.set(met.m, (got.get(met.m) || 0) + 1);
     }
     return got;
+  }
+
+  /**
+   * Everything a punch gets to: this near you, and in front of you.
+   *
+   * @param {number} bearing which way you are facing, as they reckon it
+   */
+  within(bearing, { reachM, acrossDeg }) {
+    const half = (acrossDeg * Math.PI) / 360;
+    return this.live.filter((m) => m.state !== 'death' && !m.coming && Math.hypot(m.x, m.z) <= reachM
+      && Math.abs(turnTo(bearing, Math.atan2(m.x, -m.z))) <= half);
+  }
+
+  /**
+   * Hit by a fist: what that hurts, and away from you with it.
+   *
+   * A lost soul on its way in only has to be stopped. It knows its own way back.
+   *
+   * @returns {boolean} whether that was the end of it
+   */
+  punched(m, amount, { farM, outM, ms }) {
+    const flying = m.flight || m.back;
+    const killed = this.hurt(m, amount);
+    if (flying) return killed;
+    const from = Math.hypot(m.x, m.z) || 0.01;
+    m.thrown = { x: m.x / from, z: m.z / from, far: Math.max(0, Math.min(farM, outM - from)), s: ms / 1000, t: 0 };
+    if (!m.fly) m.vy = HOP;
+    if (killed) return true;
+    if (m.state !== 'pain') this.sfx?.play?.(m.spec.sfx.pain);
+    m.state = 'pain';
+    m.wait = 0;
+    m.via = null;
+    m.rest = between(m.spec.rest);
+    this.play(m, m.spec.pain);
+    return false;
+  }
+
+  /** On its way back from a fist: all of the speed at once, and then less. */
+  slide(m, dt) {
+    const { thrown } = m;
+    const gone = (t) => 1 - (1 - Math.min(1, t / thrown.s)) ** 2;
+    const was = gone(thrown.t);
+    thrown.t += dt;
+    const step = (gone(thrown.t) - was) * thrown.far;
+    m.x += thrown.x * step;
+    m.z += thrown.z * step;
+    if (thrown.t >= thrown.s) m.thrown = null;
   }
 
   /** Where the middle of one of them is, in the room. */

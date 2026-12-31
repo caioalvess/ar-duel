@@ -24,6 +24,7 @@ export class Input {
     this.tapAt = -Infinity;
     this.pointerLocked = false;
     this.onReload = () => {};
+    this.onPunch = () => {};
     this.onSwapHand = () => {};
     /** The sights were raised or lowered. Carries the new state. */
     this.onAds = () => {};
@@ -40,7 +41,10 @@ export class Input {
       // The whole screen is the trigger. A phone with no gyroscope aims by
       // dragging a finger over that same screen, so there it is a button.
       fire: [document.getElementById('trigger'), document.getElementById('btn-fire')],
-      reload: document.getElementById('btn-reload'),
+      keys: [
+        [document.getElementById('btn-reload'), () => this.onReload()],
+        [document.getElementById('btn-punch'), () => this.onPunch()],
+      ],
       hand: document.getElementById('btn-hand'),
       ads: document.getElementById('btn-ads'),
       pause: document.getElementById('btn-pause'),
@@ -81,19 +85,22 @@ export class Input {
       });
     }
 
-    const r = this.el.reload;
-    r.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      r.classList.add('down');
-      this.onReload();
-    });
-    const rUp = () => r.classList.remove('down');
-    r.addEventListener('pointerup', rUp);
-    r.addEventListener('pointercancel', rUp);
-    // And by Enter, as above.
-    r.addEventListener('click', (e) => {
-      if (e.detail === 0) this.onReload();
-    });
+    // On the way down, and not on the way up: both of them are pressed in a
+    // hurry.
+    for (const [key, press] of this.el.keys) {
+      key.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        key.classList.add('down');
+        press();
+      });
+      const up = () => key.classList.remove('down');
+      key.addEventListener('pointerup', up);
+      key.addEventListener('pointercancel', up);
+      // And by Enter, as above.
+      key.addEventListener('click', (e) => {
+        if (e.detail === 0) press();
+      });
+    }
 
     // A toggle, kept here rather than in the game, so the button's pressed
     // state and the game's state can never disagree — there is one place
@@ -185,6 +192,7 @@ export class Input {
       const k = e.key.toLowerCase();
       if (k === 'escape') this.onPause();
       if (k === 'r') this.onReload();
+      if (k === 'f') this.onPunch();
       // Shift for the sights on a desktop, where the right mouse button is
       // already taken by the pointer lock this game uses to aim.
       if (k === 'shift') this.setAiming(!this.aiming);

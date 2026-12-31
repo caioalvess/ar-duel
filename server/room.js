@@ -43,6 +43,12 @@ const rollFor = (gun) => {
   return d.unit * (1 + Math.floor(Math.random() * d.steps));
 };
 
+/** Which part of somebody it was, and how many times over that counts. */
+const zoneOf = ({ z }) => ({
+  zone: z === 'head' || z === 'legs' ? z : 'body',
+  mult: z === 'head' ? V.headMultiplier : z === 'legs' ? V.legMultiplier : 1,
+});
+
 /**
  * How many pellets of a spread actually land.
  *
@@ -77,6 +83,7 @@ const TICK_MS = 1000 / CONFIG.tickRate;
 // than the network jitter between them, or it eats legitimate shots.
 const fireGraceOf = (gun) => Math.max(40, gun.fireTics * TIC_MS * 0.45);
 const RELOAD_GRACE_MS = 120;
+const PUNCH_GRACE_MS = 200;
 /** Further than anything here flies, whatever a phone says. */
 const MOST_M = 20;
 
@@ -151,6 +158,7 @@ export class Room {
       ammo: GUNS.pistol.mag,
       reloadingUntil: 0,
       nextShotAt: 0,
+      nextPunchAt: 0,
       canRespawnAt: 0,
       invulnUntil: 0,
       kills: back ? back.kills : 0,
@@ -331,6 +339,9 @@ export class Room {
       case C2S.FIRE:
         this.onFire(p, msg);
         break;
+      case C2S.PUNCH:
+        this.onPunch(p, msg);
+        break;
       case C2S.RELOAD:
         this.onReload(p);
         break;
@@ -452,12 +463,30 @@ export class Room {
       }
     }
 
-    const zone = msg.z === 'head' ? 'head' : msg.z === 'legs' ? 'legs' : 'body';
-    const mult = zone === 'head' ? V.headMultiplier : zone === 'legs' ? V.legMultiplier : 1;
+    const { zone, mult } = zoneOf(msg);
     const hits = pelletsOnTarget(gun, (msg.d || 0) / 10, firstShot, !!msg.a);
     let raw = 0;
     for (let i = 0; i < hits; i++) raw += rollFor(gun);
     this.hurt(p, target, Math.max(1, Math.round(raw * mult)), { n: hits, zone });
+  }
+
+  /**
+   * A fist. It has nothing to do with the gun, which may be empty or in the
+   * middle of being loaded, and it has a clock of its own.
+   */
+  onPunch(p, msg) {
+    const now = Date.now();
+    if (!p.playing || !p.alive || now < p.nextPunchAt) return;
+    const { punch } = CONFIG;
+    const target = this.struck(p, msg.v);
+    if (!target) return;
+    if (!(msg.d > 0 && msg.d / 10 <= punch.rangeM)) {
+      this.send(p, { t: S2C.NOHIT, why: 'arm' });
+      return;
+    }
+    p.nextPunchAt = now + punch.tics * TIC_MS - PUNCH_GRACE_MS;
+    const { zone, mult } = zoneOf(msg);
+    this.hurt(p, target, Math.max(1, Math.round(rollFor(punch) * mult)), { zone, fist: true });
   }
 
   /** Whoever a shot was aimed at, if anything can be done to them: and if not,
@@ -525,7 +554,7 @@ export class Room {
   }
 
   /** Health off somebody, and everybody told who has to be. */
-  hurt(p, target, dmg, { n = 1, zone = 'body', boom = false }) {
+  hurt(p, target, dmg, { n = 1, zone = 'body', boom = false, fist = false }) {
     const now = Date.now();
     target.hp -= dmg;
 
@@ -544,6 +573,7 @@ export class Room {
       kill: target.hp <= 0,
       heading: p.heading,          // lets the victim see which way it came from
       ...(boom ? { boom } : {}),
+      ...(fist ? { fist } : {}),
     };
     this.send(p, payload);
     this.send(target, payload);

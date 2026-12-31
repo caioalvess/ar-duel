@@ -60,6 +60,15 @@ export const CONFIG = {
    * two shells back (`selfLoading`) inside the 51 tics. Giving it a second,
    * separate reload on top made it load the gun twice.
    */
+  /**
+   * More to a magazine, in the invasion only.
+   *
+   * These three were cut short so that nobody with one could finish somebody
+   * with a pistol. Monsters have no such claim, and a gun that is handed over
+   * as better than the last had better be.
+   */
+  invasionMags: { chaingun: 80, plasma: 60, bfg: 3 },
+
   weapons: {
     pistol:   { fireTics: 14, mag: 12, reloadMs: 900,  pellets: 1,  spreadDeg: 5.6,  firstShotAccurate: true },
     shotgun:  { fireTics: 37, mag: 8,  reloadMs: 1300, pellets: 7,  spreadDeg: 5.6,  firstShotAccurate: false },
@@ -121,6 +130,27 @@ export const CONFIG = {
     // somebody, in a game where that means physically walking up to them.
     chainsaw: { fireTics: 4,  mag: 0,  reloadMs: 0,    pellets: 1,  spreadDeg: 0,    firstShotAccurate: true,
                 damage: { unit: 2, steps: 10 }, melee: true, infiniteAmmo: true, rangeM: 1.8 },
+  },
+
+  /**
+   * The fist, which is under whichever weapon is carried and has a key of its
+   * own. The gun goes down, the arm goes out, the gun comes back: `tics` is all
+   * of that, and `landsAt` how far into it the blow is.
+   *
+   * A_Punch is `2 * (P_Random()%10 + 1)`, and against people that is all there
+   * is to it. It reaches as far as the chainsaw does, for the same reasons.
+   *
+   * `shove` is what it does to monsters, and to nobody else: everything within
+   * `reachM` of you and in front, all at once, goes back `farM` metres. It is
+   * further than the 2 metres a demon bites from, so whatever can bite can be
+   * hit. Nobody is thrown further from you than `outM`: there is a wall there.
+   */
+  punch: {
+    tics: 21,
+    landsAt: 6,
+    damage: { unit: 2, steps: 10 },
+    rangeM: 1.8,
+    shove: { reachM: 2.7, acrossDeg: 170, farM: 3, outM: 5.4, ms: 560 },
   },
 
   /** DOOM's hitscan damage roll: 5 * (1 + random%3). */

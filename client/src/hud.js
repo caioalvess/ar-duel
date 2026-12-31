@@ -30,6 +30,13 @@ const SHOT_MARKS = 15;
 
 const el = (id) => document.getElementById(id);
 
+/** Have it arrive once more, though it was there already. */
+function again(node) {
+  node.classList.remove('fresh');
+  void node.offsetWidth;
+  node.classList.add('fresh');
+}
+
 /** Best first: most taken down, and of those whoever went down least. */
 export function ranked(players) {
   return [...players].sort((a, b) => (b.kills || 0) - (a.kills || 0)
@@ -67,6 +74,7 @@ export class Hud {
       hint: el('hint'),
       reload: el('btn-reload'),
       ads: el('btn-ads'),
+      punch: el('btn-punch'),
       down: el('down'),
       downBy: el('down-by'),
       downCount: el('down-count'),
@@ -138,6 +146,16 @@ export class Hud {
     if (this._new('low', low)) this.el.reload.classList.toggle('low', low);
   }
 
+  /** There is something within reach of a fist, or there is not. */
+  setPunch(near) {
+    if (this._new('punch', near)) this.el.punch.classList.toggle('near', near);
+  }
+
+  /** Some of it is back. */
+  healed() {
+    again(this.el.life);
+  }
+
   /**
    * The sights went up or down.
    *
@@ -165,9 +183,7 @@ export class Hud {
   setWave(n) {
     if (!this._new('wave', n)) return;
     this.el.waveN.textContent = String(n);
-    this.el.wave.classList.remove('fresh');
-    void this.el.wave.offsetWidth;
-    this.el.wave.classList.add('fresh');
+    again(this.el.wave);
   }
 
   /**

@@ -79,6 +79,10 @@
       <span class="unseen">Recarregar. Tiros: </span><b id="shots-text"></b>
     </button>
   </div>
+  <!-- Under the other thumb, because it is wanted in a hurry. -->
+  <button id="btn-punch" class="key" type="button" aria-label="Soco">
+    <svg viewBox="0 0 17 15" aria-hidden="true"><path d="M4 0h3v1h-3zM8 0h3v1h-3zM1 1h2v1h-2zM4 1h3v1h-3zM8 1h3v1h-3zM12 1h3v1h-3zM0 2h3v1h-3zM4 2h3v1h-3zM8 2h3v1h-3zM12 2h3v1h-3zM0 3h3v1h-3zM4 3h3v1h-3zM8 3h3v1h-3zM12 3h3v1h-3zM16 3h1v1h-1zM0 4h3v1h-3zM4 4h3v1h-3zM8 4h3v1h-3zM12 4h3v1h-3zM16 4h1v1h-1zM0 5h3v1h-3zM4 5h3v1h-3zM8 5h3v1h-3zM12 5h3v1h-3zM16 5h1v1h-1zM0 6h3v1h-3zM4 6h3v1h-3zM8 6h3v1h-3zM12 6h2v1h-2zM16 6h1v1h-1zM10 7h1v1h-1zM15 7h2v1h-2zM0 8h9v1h-9zM11 8h6v1h-6zM0 9h10v1h-10zM11 9h6v1h-6zM0 10h10v1h-10zM11 10h6v1h-6zM1 11h8v1h-8zM10 11h6v1h-6zM2 12h13v1h-13zM3 13h11v1h-11zM3 14h11v1h-11z"/></svg>
+  </button>
   <!-- Only for a phone that cannot say which way it is pointing. There the
        screen is what turns you, so the trigger has to be somewhere. -->
   <button id="btn-fire" class="key fire" type="button">Fogo</button>
@@ -107,7 +111,7 @@
     <p class="plate" id="home-hint">Mire e atire</p>
     <button class="mark" id="go-invasion" type="button">
       <span class="art"><canvas id="home-portal" aria-hidden="true"></canvas><canvas id="home-imp" aria-hidden="true"></canvas></span>
-      <span class="tag"><b>Invasão</b> <span>Só você e os monstros</span></span>
+      <span class="tag"><b>Invasão</b> <span data-says>Só você e os monstros</span></span>
     </button>
     <button class="mark" id="go-duel" type="button">
       <span class="art"><canvas id="home-crowd" aria-hidden="true"></canvas></span>
@@ -126,7 +130,7 @@
     <h2 class="unseen" tabindex="-1">Escolha a arma</h2>
     <div id="gun-tabs" role="group" aria-label="Armas"></div>
     <dl id="gun-stats" aria-live="polite"></dl>
-    <button class="go" id="gun-go" type="button">Jogar</button>
+    <button class="go" id="gun-go" type="button">Usar esta</button>
   </section>
 
   <!-- Everybody who is going to play, before anybody is a target. -->

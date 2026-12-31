@@ -110,12 +110,13 @@ letras nele, e nenhuma frase mexe no formulário em volta.
 
 | | Invasão | Duelo |
 | --- | --- | --- |
-| antes | arma | sala com o código QR, quem está dentro, nome e arma |
+| antes | nada: atirou no modo, entrou, de pistola | sala com o código QR, quem está dentro, nome e arma |
 | logo antes de começar | nada | sozinho, a arma na mão e `Esperando alguém`; depois quem é quem: `Aponte para Pai`, e a contagem |
 | no alto, à esquerda | `Onda 3` | os três primeiros, e você sempre |
 | no alto, no meio | vida: o número e dez marcas | igual |
 | na tecla de recarregar | tiros que restam | igual |
-| no centro | a mira, e mais nada | igual |
+| embaixo, do outro lado | o soco, laranja com alguém ao alcance | igual |
+| no centro | a mira, e mais nada; arma nova, o nome dela em cima por 2 s | igual, sem arma nova |
 | quando cai | fim: até que onda chegou | o sangue desce com os segundos que faltam e quem derrubou; acabou, toca na tela e volta |
 | fim | número da onda | sua posição e a lista de todos |
 
@@ -203,13 +204,17 @@ as barras abertas), 844×390 e 390×844 (pelo ícone da tela de início), 390×6
 - **Sangue cai e some.** Ele é da sala, não da tela: sai de onde o tiro pegou, cai
   até o chão e fica no lugar quando o celular vira. Nada dele fica parado no ar.
 - **Escolher o modo é um tiro só, igual nos dois.** Mesma placa que salta, mesmo
-  clarão, mesmo tempo (480 ms) e o som da arma até o fim, com a recarga. O que for
+  clarão, mesmo tempo (480 ms) e sempre o som da pistola, com qualquer arma guardada. O que for
   pesado (abrir a sala, ligar o leitor) espera a tela nova aparecer.
 - A cachoeira da cortina anda um quadradinho a cada 70 ms. A do DOOM pula 32 de uma
   vez, quatro vezes por segundo: numa parede no fim do corredor é bonito, na tela
   inteira e em vermelho é um pisca-pisca.
 - Bola de fogo que estoura em você ocupa no máximo um quinto da tela, porque elas
   vêm de duas e três em rajada. Já cobriu tudo, por meio segundo.
+- **Arma nova se anuncia como na escolha**: o nome em laranja, grande, por dois segundos,
+  acima da mira e nunca em cima dela. Ninguém toca em nada para receber.
+- O soco entra pela direita por cima da arma, e a arma fica à vista embaixo: dá para ver que
+  ela volta.
 - Quem atira fica longe, e o que ele atira se vê vindo. Monstro grande em cima da
   mira é só o demônio, que veio morder.
 - Nada é repintado para ficar igual. Peça nova que mora na tela da arma passa pelo

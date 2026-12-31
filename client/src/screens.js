@@ -4,7 +4,7 @@
 // is in flow.js. Each of these is told what to show and says what was
 // pressed.
 
-import { DOOM_WEAPONS } from './arsenal.js';
+import { DOOM_WEAPONS, LYING } from './arsenal.js';
 import { crowd, flyer, imp } from './cast.js';
 import { INK, PRINT, canvasOf, dither, fitPrint, keep, picture, printed } from './ink.js';
 import { drawPortal } from './portal.js';
@@ -14,12 +14,6 @@ import { onView, view } from './view.js';
 
 const el = (id) => document.getElementById(id);
 const NAMES = ['home', 'guns', 'lobby', 'call', 'pause', 'end'];
-
-/** Each weapon lying on the floor of the level, which is its portrait. */
-const PORTRAIT = {
-  pistol: 'pista0', shotgun: 'shota0', ssg: 'sgn2a0', chaingun: 'mguna0',
-  rocket: 'launa0', plasma: 'plasa0', bfg: 'bfuga0', chainsaw: 'csawa0',
-};
 
 /** The portal on the first screen, in dots, and how often it turns. */
 const GATE = { rx: 39, ry: 57, ms: 80 };
@@ -31,6 +25,9 @@ const STANDING_BOX = { w: 74, h: 66 };
 /** What is kept clear round each of the lying ones: the border of the button,
  *  and as much again. */
 const LYING_CLEAR = 6;
+
+/** How long the name of a gun that has just been won stays: `won` in styles.css. */
+const AWARD_MS = 1900;
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -108,7 +105,7 @@ export class Screens {
       imp().then((c) => this._prints.set('imp', c)),
       crowd().then((c) => this._prints.set('crowd', c)),
       flyer().then((draw) => { this._flyer = draw; }),
-      ...WEAPON_KEYS.map((key) => load(key, `menu/${PORTRAIT[key]}`, (img) => printed(img, PRINT.mine))),
+      ...WEAPON_KEYS.map((key) => load(key, `menu/${LYING[key]}`, (img) => printed(img, PRINT.mine))),
     ]);
     el('gun-tabs').replaceChildren(...WEAPON_KEYS.map((key) => {
       const b = document.createElement('button');
@@ -150,6 +147,7 @@ export class Screens {
     this.now = name;
     document.body.dataset.screen = name || 'match';
     for (const n of NAMES) el(n).hidden = n !== name;
+    this.unaward();
     el('gun-title').hidden = name !== 'guns';
     for (const m of document.querySelectorAll('.mark')) m.classList.remove('shot');
     this.busy(null);
@@ -161,18 +159,20 @@ export class Screens {
     }
   }
 
-  /** The button that was pressed is waiting for something. */
+  /** The button that was pressed is waiting for something. What is in it says
+   *  so, or the part of it that is there for words. */
   busy(text, id) {
     if (this._busy) {
       this._busy.button.disabled = false;
-      this._busy.button.textContent = this._busy.text;
+      this._busy.says.textContent = this._busy.text;
       this._busy = null;
     }
     if (!text) return;
     const button = el(id);
-    this._busy = { button, text: button.textContent };
+    const says = button.querySelector('[data-says]') || button;
+    this._busy = { button, says, text: says.textContent };
     button.disabled = true;
-    button.textContent = text;
+    says.textContent = text;
   }
 
   trouble(text) {
@@ -278,8 +278,31 @@ export class Screens {
     this.fit();
   }
 
-  setGunsButton(text) {
-    el('gun-go').textContent = text;
+  /**
+   * A better gun, in the middle of a match: its name comes up behind it, as it
+   * does where they are chosen, and goes again by itself.
+   */
+  award(key) {
+    const t = el('gun-title');
+    clearTimeout(this._award);
+    t.textContent = shortName(key);
+    t.hidden = false;
+    this.fitTitle();
+    t.classList.remove('won');
+    void t.offsetWidth;
+    t.classList.add('won');
+    el('say').textContent = `Nova arma: ${DOOM_WEAPONS[key].label}`;
+    this._award = setTimeout(() => this.unaward(), AWARD_MS);
+  }
+
+  unaward() {
+    clearTimeout(this._award);
+    const t = el('gun-title');
+    if (!t.classList.contains('won')) return;
+    t.classList.remove('won');
+    t.hidden = this.now !== 'guns';
+    t.textContent = shortName(this.weapon);
+    el('say').textContent = '';
   }
 
   /**
@@ -327,11 +350,14 @@ export class Screens {
   fitTitle() {
     const t = el('gun-title');
     const wide = view.w > view.h;
+    // In a match it is over the crosshair and not across it.
+    const won = this.now !== 'guns';
     t.style.fontSize = '100px';
     const across = t.getBoundingClientRect().width || 1;
     const most = view.w * (wide ? 0.54 : 0.93);
-    const tallest = view.h * (wide ? 0.4 : 0.13);
+    const tallest = view.h * (wide ? (won ? 0.17 : 0.4) : 0.13);
     t.style.fontSize = `${Math.min((most / across) * 100, tallest)}px`;
+    if (won) return;
     // Upright the name is one of a stack. It gets the room the tallest of
     // them needs, or the button under it would move from gun to gun.
     document.documentElement.style.setProperty('--title', `${tallest * 0.78}px`);
@@ -488,8 +514,10 @@ export class Screens {
     el(id).replaceChildren(...list.map((p, i) => scoreRow(i + 1, p.name, p.kills, p.id === meId)));
   }
 
-  /** @param {{number: string, title: string, note: string, score?: object[], meId?: number}} r */
-  setEnd({ number, title, note, score = [], meId }) {
+  /** @param {{number: string, title: string, note: string, score?: object[],
+   *    meId?: number, guns?: boolean}} r `guns` is whether there is one to choose */
+  setEnd({ number, title, note, score = [], meId, guns = true }) {
+    el('end-gun').hidden = !guns;
     el('end-number').textContent = number;
     el('end-number').dataset.long = String(number.length);
     el('end').querySelector('h2').textContent = title;

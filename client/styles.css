@@ -266,6 +266,7 @@ body:is([data-screen="match"], [data-screen="call"], [data-screen="pause"]) #roo
 
 #wave { padding: 7px 14px 9px; font-weight: 700; font-size: 30px; }
 #wave.fresh { animation: arrive .45s steps(4); transform-origin: 0 0; }
+#life.fresh { animation: mended .45s steps(4); }
 #score { width: 186px; padding: 6px 8px 8px; font-weight: 700; font-size: 23px; }
 #score li { padding: 1px 6px 2px; }
 #score .me { background: var(--paper); color: var(--blue); }
@@ -342,8 +343,8 @@ body:is([data-screen="match"], [data-screen="call"], [data-screen="pause"]) #roo
 #btn-reload .spent { stroke: var(--spent); }
 #btn-reload .head { fill: currentColor; stroke: none; }
 #btn-reload b { padding-bottom: 2px; font-size: 26px; }
-/* Nearly empty: it is the colour of what wants pressing. */
-#btn-reload.low:not(:active, :focus-visible) { --face: var(--hot); color: var(--deep); }
+/* Nearly empty, or somebody near enough: the colour of what wants pressing. */
+:is(#btn-reload.low, #btn-punch.near):not(:active, :focus-visible) { --face: var(--hot); color: var(--deep); }
 #btn-reload:active .spent, #btn-reload:focus-visible .spent { stroke: var(--blue); }
 body.no-reload #btn-reload, body.no-sights #btn-ads { display: none; }
 
@@ -359,15 +360,21 @@ body.no-reload #btn-reload, body.no-sights #btn-ads { display: none; }
   --face: var(--hot);
 }
 
+/* Across from the others, for the thumb that is not on them. */
+#btn-punch { position: absolute; z-index: 2; right: var(--right); bottom: var(--bottom); width: 78px; height: 78px; }
+#btn-punch svg { width: 51px; height: 45px; fill: currentColor; stroke: none; shape-rendering: crispEdges; }
+
 /* A phone that does not say which way it points: the screen turns you, and
    the trigger is a button. */
 body.no-gyro #trigger { display: none; }
 body.no-gyro #btn-fire { display: grid; }
+body.no-gyro #btn-punch { right: calc(var(--right) + 13px); bottom: calc(var(--bottom) + 114px); }
 
 #btn-pause { position: absolute; z-index: 5; right: var(--right); top: var(--top); }
 
 body.lefty #tools { left: auto; right: var(--right); flex-direction: row-reverse; }
-body.lefty #btn-fire { right: auto; left: var(--left); }
+body.lefty :is(#btn-fire, #btn-punch) { right: auto; left: var(--left); }
+body.lefty.no-gyro #btn-punch { left: calc(var(--left) + 13px); }
 
 /* Your own blood, and the way back. The face in it is drawn by curtain.js,
    which leaves it over these words upright and beside them lying down. */
@@ -420,7 +427,7 @@ body.lefty #btn-fire { right: auto; left: var(--left); }
 body.down #score, body.down #news { z-index: 4; }
 body.down #link { z-index: 4; }
 /* And nothing that would not answer. */
-body.down :is(#killfeed, #hint, #tools, #btn-fire) { visibility: hidden; }
+body.down :is(#killfeed, #hint, #tools, #btn-punch, #btn-fire) { visibility: hidden; }
 
 /* ----------------------------------------------------------- the screens */
 
@@ -445,6 +452,12 @@ body.down :is(#killfeed, #hint, #tools, #btn-fire) { visibility: hidden; }
   max-width: calc(100% - var(--left) - var(--right));
   background: var(--deep);
   text-align: center;
+}
+/* On the first screen the name of the game is up there: under it, or, upright,
+   in the gap between the two marks. */
+body[data-screen="home"] #trouble { top: max(var(--top) + 80px, 15%); }
+@media (orientation: portrait) {
+  body[data-screen="home"] #trouble { top: 59%; translate: -50% -50%; }
 }
 
 /* Home */
@@ -510,6 +523,9 @@ h1 {
   -webkit-text-stroke: .1em var(--paper);
   paint-order: stroke fill;
 }
+
+/* And in a match, for one that has just been won. */
+#gun-title.won { top: calc(var(--view-y) + var(--view-h) * .235); animation: won 1.9s steps(4) both; }
 
 /* Each column as wide as what lies in it, and what is left over shared out
    between them: screens.js works out how large that leaves the guns. */
@@ -818,12 +834,12 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
 #end .ranking .me { background: var(--blue); color: var(--paper); }
 
 .next { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; }
-.next .go { grid-column: 1 / -1; }
+.next .go, #end-gun[hidden] + #end-out { grid-column: 1 / -1; }
 
 /* Paused: the room stays, and what is written over it steps aside. */
 body:is([data-screen="pause"], [data-screen="call"]) #hud > :not(#damage):not(#curtain) { visibility: hidden; }
 /* Waiting with the gun in hand there is all of it but what is about a match. */
-body[data-screen="call"]:has(#call[data-stage="early"]) #hud > :is(#trigger, #news, #tools, #btn-fire) { visibility: visible; }
+body[data-screen="call"]:has(#call[data-stage="early"]) #hud > :is(#trigger, #news, #tools, #btn-punch, #btn-fire) { visibility: visible; }
 body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidden; }
 
 /* ------------------------------------------------------------ lying down */
@@ -937,7 +953,9 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   #end .says { width: 54%; }
   #end-number { left: 23%; }
   .next { grid-template-columns: 1.6fr 1.3fr .8fr; gap: 8px; }
-  .next .go { grid-column: auto; padding-inline: 8px; font-size: 29px; }
+  .next:has(#end-gun[hidden]) { grid-template-columns: 1.6fr 1fr; }
+  .next .go, #end-gun[hidden] + #end-out { grid-column: auto; }
+  .next .go { padding-inline: 8px; font-size: 29px; }
   .next .second { height: 54px; padding-inline: 6px; }
   .ranking { gap: 2px 10px; }
   .ranking li { padding-block: 0 2px; font-size: 21px; }
@@ -946,6 +964,9 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
 /* --------------------------------------------------------------- upright */
 
 @media (orientation: portrait) {
+  /* Over the crosshair, in a match. */
+  #gun-title.won { top: calc(var(--view-y) + var(--view-h) * .3); }
+
   /* One over the other, and each the other way round: what it is on one side
      and what it is called on the other, overlapping, so that nobody has to
      work out which name goes with which. Side by side they had six pixels
@@ -1107,6 +1128,8 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
 /* ---------------------------------------------------------------- moving */
 
 @keyframes arrive { 0% { scale: 1.7; } 100% { scale: 1; } }
+@keyframes mended { 0% { scale: 1.3; } 100% { scale: 1; } }
+@keyframes won { 0% { scale: 1 1.7; } 14%, 90% { scale: 1; } 100% { scale: 1 0; } }
 @keyframes beckon { 0%, 100% { scale: 1; } 50% { scale: 1.05; } }
 @keyframes struck { 0%, 66% { scale: 1.1; filter: brightness(0) invert(1); } 100% { scale: 1; } }
 

@@ -296,6 +296,11 @@ export class Net {
     this._send(msg);
   }
 
+  /** Somebody within reach of a fist, once it is out there. */
+  sendPunch(who, zone, dist) {
+    this._send({ t: C2S.PUNCH, v: who, z: zone, d: Math.round(dist * 10) });
+  }
+
   sendReload() {
     this._send({ t: C2S.RELOAD });
   }

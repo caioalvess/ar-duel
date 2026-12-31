@@ -2,7 +2,7 @@ import { blastAt, sweepRoll } from '/shared/blast.js';
 import { CONFIG } from '/shared/config.js';
 import { World } from './world.js';
 import { DoomWeapon, DOOM_WEAPONS, DOOM_DEFAULT } from './doom-weapon.js';
-import { TIC_MS, UNIT_M, chargeTics, noisesOf, shotsPerPull, soundsOf } from './arsenal.js';
+import { FIST, LYING, TIC_MS, UNIT_M, chargeTics, noisesOf, shotsPerPull, soundsOf } from './arsenal.js';
 import { Crosshair } from './crosshair.js';
 import { Curtain } from './curtain.js';
 import { drawAgain } from './ink.js';
@@ -22,7 +22,9 @@ import { Scan } from './scan.js';
 import { pickTarget, strangerAt, resolveHit, distanceOf, nearestOf } from './hitbox.js';
 import { hitBody } from './body.js';
 import { Blood } from './blood.js';
-import { Monsters } from './monsters.js';
+import { BITERS, LADDER, MOST, hordeAt, weaponAt } from './hordes.js';
+import { Loot } from './loot.js';
+import { BESTIARY, Monsters } from './monsters.js';
 import { Portals } from './portal.js';
 import { MenuRoom } from './room.js';
 import { stage, view, onView } from './view.js';
@@ -34,6 +36,7 @@ const SHOT_DIR = new Vector3();
 const P = CONFIG.player;
 const GUNS = CONFIG.weapons;
 const V = CONFIG.vision;
+const { punch: PUNCH } = CONFIG;
 
 /** Half of DOOM's spread lands inside this much of it: a triangle's median. */
 const HALF_OF_SPREAD = 0.293;
@@ -62,15 +65,21 @@ const SOMEBODY_M = 2.5;
 /** And a wall, for what goes off when it gets to one. No phone can see how far
  *  the wall is, and a room is about this big. */
 const WALL_M = 7;
+/** How long the key for the fist is good for, if the arm is still busy. */
+const TAP_MS = 220;
+const TOO_FAR_TO_PUNCH = 'Longe demais para o soco';
 /** How far into the menus' room a gun is tried out. */
 const TRIAL_M = 4.6;
 
 const between = ([near, far]) => near + Math.random() * (far - near);
+/** One roll of one of DOOM's tables. */
+const rollOf = ({ unit, steps }) => unit * (1 + Math.floor(Math.random() * steps));
 
 /** How far off a portal opens, in metres. */
 const GATE_M = [5.6, 6.4];
-/** How long between one coming through it and the next. */
-const OUT_MS = [520, 820];
+/** One comes through it as long after the last as its wave says, give or take
+ *  this much of it. */
+const UNEVEN = [0.8, 1.2];
 /** It stays open this long behind the last of them. */
 const SHUT_MS = 900;
 
@@ -83,25 +92,20 @@ const SHUT_MS = 900;
  */
 const FAN = (40 * Math.PI) / 180;
 
-/**
- * What a wave can draw from.
- *
- * `from` is the wave it unlocks on, and the weights are relative within
- * whatever is unlocked - so the zombie thins out on its own as the harder
- * things arrive, instead of needing a schedule of its own.
- *
- * How far off each of them stays is its own business: see `hold` in
- * monsters.js. All but the demon stay, and throw things.
- */
-const WAVE_TABLE = [
-  { kind: 'zombie', from: 1, weight: 10 },
-  { kind: 'soul', from: 2, weight: 4 },
-  { kind: 'imp', from: 2, weight: 6 },
-  { kind: 'cacodemon', from: 4, weight: 2 },
-  { kind: 'demon', from: 5, weight: 3 },
-];
-/** The wave from which they come at you as fast as they are going to. */
-const HASTY_WAVE = 10;
+/** Between the last of one wave and the first of the next, and the same when
+ *  there is a new gun to get hold of in the meantime. */
+const REST_MS = 2600;
+const NEW_GUN_MS = 3900;
+
+/** What lies on the floor after a wave, and how much of your health is in it:
+ *  DOOM's medikit, which is worth just that. */
+const MEDIKIT = 'doom/media0';
+const HEALS = 25;
+/** And the guns, all but the one you start with. */
+const lying = (key) => `menu/${LYING[key]}`;
+const SPOILS = [MEDIKIT, ...LADDER.slice(1).map(([, key]) => lying(key))];
+/** So far apart, in metres, when there are two of them. */
+const ASIDE_M = 0.55;
 
 class Game {
   constructor() {
@@ -133,6 +137,7 @@ class Game {
     this.steps = new Steps(this.look);
     this.monsters = new Monsters(this.world, this.sfx, this.steps);
     this.portals = new Portals(this.world, this.sfx);
+    this.loot = new Loot(this.world);
     this.curtain = new Curtain(document.getElementById('curtain'));
     this.room = new MenuRoom(document.getElementById('room'));
 
@@ -144,6 +149,15 @@ class Game {
     /** The portal that is open, and what is still to come out of it. */
     this.gate = null;
     this.queue = [];
+    /** What this wave is like: see hordes.js. And where the last one fell. */
+    this.horde = null;
+    this.fanOut = null;
+    this.packAt = 0;
+    this.fell = { x: 0, y: 0, z: -4 };
+    /** The gun that was picked up, if it is not all here yet, and the one on
+     *  its way into your hands, once what is in them is put away. */
+    this.owed = null;
+    this.trading = null;
 
     this.tracker = new PeopleTracker(this.feed.el);
     // The tracker records where we were aiming when it grabbed each frame, so
@@ -191,6 +205,9 @@ class Game {
     /** DOOM's player->refire: pulls since the trigger last came up. */
     this.refire = 0;
     this.wantReload = false;
+    /** When the fist was asked for, or 0; and when the blow is due, or 0. */
+    this.wantPunch = 0;
+    this.blowAt = 0;
     this.lastHeadingAt = 0;
     /** In a match, as opposed to on any of the screens round one. */
     this.playing = false;
@@ -245,7 +262,7 @@ class Game {
     this.hot = false;
 
     /** What the match has to say to whatever is running it. */
-    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {}, call: () => {} };
+    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {}, call: () => {}, gun: () => {} };
 
     this._bind();
     this.world.renderer.setAnimationLoop((t) => this.frame(t));
@@ -265,6 +282,7 @@ class Game {
 
   _bind() {
     this.input.onReload = () => this.tryReload();
+    this.input.onPunch = () => { this.wantPunch = this.now; };
     this.input.onAds = (on) => this.setAds(on);
     this.input.onSwapHand = () => this.setHand(this.weapon.hand === 'left' ? 'right' : 'left');
     this.input.onPause = () => this.pause();
@@ -306,11 +324,12 @@ class Game {
         this.sfx.play(m.kill ? 'kill' : m.zone === 'head' ? 'head' : 'hit');
         navigator.vibrate?.(m.kill ? [30, 40, 30] : 12);
         // P_SpawnBlood is for bullets and blades. A missile bursts instead.
-        if (!this.weapon.spec.projectile) this.spillBlood(m);
+        if (m.fist || !this.weapon.spec.projectile) this.spillBlood(m);
       }
       if (m.on === this.net.id) {
         this.hp = m.hp;
         if (m.boom) this.sfx.play('boom');
+        if (m.fist) this.sfx.play('punch');
         this.stung(this.bearingFromHeading(m.heading), m.dmg);
       }
     };
@@ -359,6 +378,7 @@ class Game {
         spawn: 'Acabou de voltar: espere um instante',
         reloading: 'Recarregando',
         far: 'Longe demais para a motosserra',
+        arm: TOO_FAR_TO_PUNCH,
       }[m.why];
       if (why && this.playing) this.hud.hint(why, 1200);
     };
@@ -444,13 +464,20 @@ class Game {
     // Started here and collected at the bottom: the sounds of a weapon take
     // longer than its pictures, and nothing should wait long for them.
     const sounds = this.loadWeaponSfx(weapon);
-    const wanted = [this.weapon.load(weapon), this.blood.load()];
+    const wanted = [this.weapon.load(weapon), this.weapon.fetchFist(), this.blood.load()];
     const { projectile } = DOOM_WEAPONS[weapon];
     if (projectile) wanted.push(this.bolts.load(projectile.kind));
-    if (mode === 'pve') wanted.push(this.monsters.load());
+    if (mode === 'pve') wanted.push(this.monsters.load(), this.loot.load(SPOILS));
     else wanted.push(this.curtain.load());
     await Promise.all(wanted.map((w) => w.catch((e) => console.error(e))));
     await Promise.race([sounds, new Promise((done) => { setTimeout(done, 700); })]);
+  }
+
+  /** What an invasion needs and a duel does not, for as soon as it is known
+   *  that it is going to be one. */
+  summon() {
+    this.monsters.load();
+    this.loot.load(SPOILS);
   }
 
   /** Into a match. The camera is open by now, and so is the line, if any. */
@@ -481,11 +508,26 @@ class Game {
 
   /** This weapon, full, in the hands of somebody who is well. */
   arm(weapon) {
-    this.gun = GUNS[weapon];
     this.late = 0;
     this.hot = false;
     this.hp = P.maxHp;
     this.alive = true;
+    this.aim = null;
+    this.foe = null;
+    this.kills = 0;
+    this.paused = false;
+    this.wantPunch = 0;
+    this.blowAt = 0;
+    this.crosshair.reset();
+    this.setHand(this.savedHand());
+    this.wield(weapon);
+  }
+
+  /** This weapon from now on, and full. */
+  wield(weapon) {
+    const mag = this.mode === 'pve' && CONFIG.invasionMags[weapon];
+    this.gun = mag ? { ...GUNS[weapon], mag } : GUNS[weapon];
+    this.trading = null;
     this.ammo = this.gun.mag;
     this.reloading = false;
     this.wantReload = false;
@@ -493,12 +535,8 @@ class Game {
     this.charging = null;
     this.burst = 0;
     this.refire = 0;
-    this.aim = null;
-    this.foe = null;
-    this.kills = 0;
-    this.paused = false;
-    this.crosshair.reset();
-    this.setHand(this.savedHand());
+    // From across the room they would never be touched with a chainsaw.
+    this.monsters.shy = !this.gun.melee;
 
     // Two controls do not apply to every weapon. A chainsaw has no
     // magazine and nothing to sight down, and a button that is present but
@@ -565,8 +603,11 @@ class Game {
     this.curtain.clear();
     this.monsters.clear();
     this.portals.clear();
+    this.loot.clear();
     this.gate = null;
     this.queue.length = 0;
+    this.owed = null;
+    this.trading = null;
     this.bolts.clear();
     this.blood.clear();
     this.blood.draw();
@@ -842,6 +883,8 @@ class Game {
       head: 'dsplpain',
       kill: 'dspldeth',
       spawn: 'dsitemup',
+      punch: FIST.sfx,
+      gun: 'dswpnup',
       // Somebody else's rocket, on whoever it was for.
       ...(this.mode === 'pve' ? Monsters.soundMap() : { boom: 'dsbarexp' }),
     });
@@ -886,7 +929,7 @@ class Game {
    * trigger that cannot fire was a wasted press at the worst moment.
    */
   keepLoaded(now) {
-    if (this.reloading || !this.alive || now < this.nextShotAt) return;
+    if (this.trading || this.reloading || !this.alive || now < this.nextShotAt) return;
     const { gun } = this;
     if (gun.infiniteAmmo || gun.selfLoading) return;
     if (!this.wantReload && this.ammo > 0) return;
@@ -1080,7 +1123,7 @@ class Game {
     const { gun } = this;
     const cam = this.world.camera;
     const table = gun.damage || CONFIG.doomDamage;
-    const roll = () => table.unit * (1 + Math.floor(Math.random() * table.steps));
+    const roll = () => rollOf(table);
 
     if (this.weapon.spec.projectile) {
       const m = this.foe;
@@ -1135,6 +1178,77 @@ class Game {
       this.bleed(m, ox, oy, table);
     }
     this.strike([...taken]);
+  }
+
+  /**
+   * The fist, for as long as it takes. Firing stops for it and goes on after:
+   * a finger that never came off the trigger is still on it when the gun is
+   * back up.
+   *
+   * It does not wait for the gun to be ready, because that is when it is
+   * wanted. Loading goes on under it. Only something that is charging is let
+   * go off first, or a shot would be lost to it.
+   */
+  keepPunching(now) {
+    if (this.blowAt && now >= this.blowAt) {
+      this.blowAt = 0;
+      this.blow();
+    }
+    if (!this.wantPunch || this.charging) return;
+    const { weapon } = this;
+    if (this.alive && !weapon.fist.busy(now) && !['down', 'lower'].includes(weapon.mode)) {
+      this.wantPunch = 0;
+      this.burst = 0;
+      this.blowAt = now + PUNCH.landsAt * TIC_MS;
+      this.usedAt = now;
+      weapon.punch(now);
+      navigator.vibrate?.(14);
+    } else if (now - this.wantPunch > TAP_MS) this.wantPunch = 0;
+  }
+
+  /** The arm is out, and whoever is there has it. */
+  blow() {
+    if (this.mode === 'pve') {
+      const near = this.punchable();
+      if (!near.length) return;
+      this.punched = true;
+      this.sfx.play('punch', { channel: 'fist' });
+      let killed = false;
+      for (const m of near) {
+        this.bleed(m, 0, 0, PUNCH.damage);
+        killed = this.monsters.punched(m, rollOf(PUNCH.damage), PUNCH.shove) || killed;
+      }
+      this.crosshair.hit(this.last, killed ? 'kill' : '');
+      navigator.vibrate?.(killed ? [40, 40, 30] : 40);
+      return;
+    }
+    const { aim } = this;
+    if (this.waiting || !aim) return;
+    if (aim.distance > PUNCH.rangeM) {
+      this.hud.hint(TOO_FAR_TO_PUNCH, 1200);
+      return;
+    }
+    // A_Punch: heard when there is somebody, and the server has the rest of it.
+    this.sfx.play('punch', { channel: 'fist' });
+    navigator.vibrate?.(40);
+    this.outThere(stage.w / 2, stage.h / 2, aim.distance || SOMEBODY_M, this.wound);
+    this.net.sendPunch(aim.box.who, aim.zone, aim.distance);
+  }
+
+  /** Every monster a punch would get to. */
+  punchable() {
+    return this.monsters.within(-this.look.yaw, PUNCH.shove);
+  }
+
+  /** Is there anything to hit with it? The key says so, and once so do we. */
+  offerFist(now) {
+    const near = this.alive && !this.weapon.fist.busy(now) && (this.mode === 'pve'
+      ? this.punchable().length > 0
+      : !!this.aim && this.aim.distance <= PUNCH.rangeM);
+    this.hud.setPunch(near);
+    if (!near || this.punched || this.mode !== 'pve') return;
+    this.punched = true;
+    this.hud.hint('Chegou perto? Empurre com o soco', 3600);
   }
 
   /** Damage to some of them, and everything that says it landed. */
@@ -1215,14 +1329,62 @@ class Game {
     this.monsters.clear();
     this.portals.clear();
     this.bolts.clear();
-    this.monsters.shy = !this.gun.melee;
+    this.loot.clear();
+    this.horde = null;
+    this.owed = null;
     this.monsters.onPlayerHit = (dmg, from) => this.takeHit(dmg, from);
-    this.monsters.onKill = () => { this.kills++; };
+    this.monsters.onKill = ({ x, y, z }) => {
+      this.kills++;
+      this.fell = { x, y, z };
+    };
     this.monsters.onThrow = () => this.duckLesson();
     this.monsters.shots.onDodge = () => { this.dodged = true; };
     this.steps.start();
     this.nextWaveAt = this.now + 1800;
     this.hud.setWave(1);
+  }
+
+  /** Have a gun ready to be handed over, long before it is. */
+  async stock(key) {
+    if (key === this.weapon.key) return;
+    const { projectile } = DOOM_WEAPONS[key];
+    await Promise.all([
+      this.weapon.fetch(key),
+      projectile && this.bolts.load(projectile.kind),
+      ...soundsOf(DOOM_WEAPONS[key]).map((file) => this.sfx.recording(file)),
+    ]).catch((e) => console.error(e));
+  }
+
+  /**
+   * That was the last of them. Something for your wounds, if there are any, and
+   * the gun for the next one, if it is another.
+   */
+  spoils(now) {
+    this.horde = null;
+    const next = weaponAt(this.wave + 1);
+    const better = next !== weaponAt(this.wave);
+    this.nextWaveAt = now + (better ? NEW_GUN_MS : REST_MS);
+    const hurt = this.hp < P.maxHp;
+    if (hurt) this.loot.drop(MEDIKIT, this.fell, better ? -ASIDE_M : 0, () => this.heal());
+    if (better) this.loot.drop(lying(next), this.fell, hurt ? ASIDE_M : 0, () => { this.owed = next; });
+  }
+
+  heal() {
+    if (!this.alive) return;
+    this.hp = Math.min(P.maxHp, this.hp + HEALS);
+    this.sfx.play('spawn');
+    this.hud.healed();
+  }
+
+  /** The gun in hand goes down, and it is the other one that comes up. */
+  trade(key) {
+    this.owed = null;
+    this.trading = key;
+    this.reloading = false;
+    this.burst = 0;
+    this.sfx.play('gun');
+    this.weapon.lower(this.now);
+    this.on.gun(key);
   }
 
   /**
@@ -1239,27 +1401,32 @@ class Game {
   openWave(now) {
     this.wave++;
     this.hud.setWave(this.wave);
-    this.monsters.haste = Math.min(1, (this.wave - 1) / (HASTY_WAVE - 1));
-    const n = Math.min(9, 1 + this.wave);
-    const pool = WAVE_TABLE.filter((e) => this.wave >= e.from);
-    const total = pool.reduce((sum, e) => sum + e.weight, 0);
+    this.horde = hordeAt(this.wave);
+    this.monsters.haste = this.horde.haste;
+    this.stock(this.owed || weaponAt(this.wave + 1));
 
     const half = Math.atan(Math.tan(this.world.fovRad / 2) * this.world.camera.aspect);
     const stray = Math.max(0, half - 0.19) * 0.8;
     const bearing = -this.look.yaw + (Math.random() * 2 - 1) * stray;
+    if (this.gate) this.portals.close(this.gate);
     this.gate = this.portals.open(bearing, between(GATE_M));
 
-    // A place in the fan for each, dealt out so that one going left is
-    // followed by one going right.
-    const places = Array.from({ length: n }, (_, i) => ((i + 0.5) / n - 0.5) * 2 * FAN);
-    this.queue = Array.from({ length: n }, (_, i) => {
-      let r = Math.random() * total;
-      const entry = pool.find((e) => (r -= e.weight) < 0) || pool[0];
-      const place = i & 1 ? places.pop() : places.shift();
-      return { kind: entry.kind, bearing: bearing + place };
-    });
+    this.fanOut = { bearing, first: Math.random(), n: 0 };
     this.nextOut = now;
     this.shutAt = Infinity;
+    this.callPack(now);
+  }
+
+  /** The next pack is on its way out. */
+  callPack(now) {
+    const { horde, fanOut } = this;
+    // A place in the fan for each. By the golden section, so that however many
+    // there are, and whichever of them are still up, they are not all to one
+    // side.
+    this.queue.push(...horde.packs.shift().map((kind) => ({
+      kind, bearing: fanOut.bearing + (((fanOut.first + fanOut.n++ * 0.618034) % 1) - 0.5) * 2 * FAN,
+    })));
+    this.packAt = now + horde.patienceMs;
   }
 
   updateInvasion(now, dt) {
@@ -1268,20 +1435,38 @@ class Game {
     this.portals.update(dt);
     this.monsters.update(dt, { x: 0, z: 0 });
     if (!this.alive) return;
+    this.loot.update(dt);
+    // With no signal it may never come, and then what you have is what you have.
+    if (this.owed && this.weapon.has(this.owed)) this.trade(this.owed);
 
-    const { gate, queue } = this;
+    const { gate, queue, horde } = this;
+    if (horde?.packs.length && !queue.length
+      && (this.monsters.aliveCount <= horde.left || now >= this.packAt)) this.callPack(now);
     if (gate && queue.length && now >= this.nextOut && this.portals.ready(gate)) {
-      const next = queue.shift();
-      this.monsters.emerge(next.kind, gate, next.bearing);
-      this.nextOut = now + between(OUT_MS);
-      if (!queue.length) this.shutAt = now + SHUT_MS;
+      const next = this.nextUp();
+      if (next) {
+        this.monsters.emerge(next.kind, gate, next.bearing);
+        this.nextOut = now + horde.outMs * between(UNEVEN);
+        if (!queue.length && !horde.packs.length) this.shutAt = now + SHUT_MS;
+      }
     }
     if (gate && now >= this.shutAt) {
       this.portals.close(gate);
       this.gate = null;
     }
-    if (queue.length || this.monsters.aliveCount) this.nextWaveAt = now + 2600;
-    else if (now >= this.nextWaveAt) this.openWave(now);
+    if (queue.length || this.monsters.aliveCount) return;
+    if (horde) this.spoils(now);
+    else if (now >= this.nextWaveAt && !this.loot.live.length && !this.trading) this.openWave(now);
+  }
+
+  /** Out of the portal next, or nobody, while there is a roomful already. */
+  nextUp() {
+    const { queue, monsters } = this;
+    if (monsters.aliveCount >= MOST) return null;
+    const bites = ({ kind }) => !BESTIARY[kind].hold;
+    const full = monsters.live.filter((m) => m.state !== 'death' && bites(m)).length >= BITERS;
+    const i = full ? queue.findIndex((q) => !bites(q)) : 0;
+    return i < 0 ? null : queue.splice(i, 1)[0];
   }
 
   /**
@@ -1331,7 +1516,7 @@ class Game {
   spillBlood(m) {
     // The weapon's damage table, not the number the server sent. Each puff
     // rolls its own, the way DOOM spawns one per bullet — see blood.js.
-    this.blood.spawn(this.wound, Math.max(1, m.n || 1), this.gun.damage || CONFIG.doomDamage);
+    this.blood.spawn(this.wound, Math.max(1, m.n || 1), (m.fist ? PUNCH : this.gun).damage || CONFIG.doomDamage);
   }
 
   /**
@@ -1686,14 +1871,25 @@ class Game {
       ? this.inReach(this.monsters.distanceTo(this.foe, cam))
       : !!this.aim && this.inReach(this.aim.distance);
 
-    // The weapon comes up when you do, and goes down when you go down.
+    // The weapon comes up when you do, and goes down when you go down. If there
+    // is another one by the time it is down, that is the one that comes up.
     if (!this.alive) this.weapon.lower(nowMs);
-    else if (this.weapon.mode === 'down') this.weapon.raise(nowMs);
+    else if (this.weapon.mode === 'down') {
+      const { trading } = this;
+      if (trading) {
+        this.weapon.take(trading);
+        this.loadWeaponSfx(trading);
+        this.wield(trading);
+      }
+      this.weapon.raise(nowMs);
+    }
 
     if (this.reloading && nowMs >= this.reloadEndsAt) {
       this.reloading = false;
       this.ammo = this.gun.mag;
     }
+    if (!this.alive) this.blowAt = 0;
+    this.keepPunching(nowMs);
     if (this.charging && !this.alive) {
       // It goes down with whoever was holding it, and so does the whine.
       this.charging = null;
@@ -1704,6 +1900,7 @@ class Game {
     }
     if (this.input.wantsToFire(nowMs + this.held) || this.burst > 0) this.tryFire(nowMs);
     this.keepLoaded(nowMs);
+    this.offerFist(nowMs);
 
     if (this.mode === 'pve') this.updateInvasion(nowMs, dt);
     this.updateAds(dt);

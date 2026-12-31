@@ -4,8 +4,8 @@ A sua sala vira o campo de batalha, pela câmera do celular. São dois modos:
 
 - **Duelo**, de 2 a 8 pessoas no mesmo lugar, andando com os próprios pés e
   atirando umas nas outras.
-- **Invasão**, sozinho, com os monstros do DOOM saindo de um portal na sua
-  parede.
+- **Invasão**, sozinho, com hordas de monstros do DOOM saindo de um portal na sua
+  parede. Começa de pistola, e as armas melhores vêm conforme você avança.
 
 Sem login, sem instalar, e sem nada para imprimir, vestir ou configurar.
 
@@ -611,6 +611,10 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_luta.js` | a luta dos soldados quadro a quadro, no motor do Safari, e parada com "reduzir movimento" |
 | `_mira_escolha.js` e `_mira_escolha_wk.js` | a escolha de arma em nove telas, e no motor do Safari: se cabe sem rolar, folga em volta de cada figura |
 | `_mira_previa.js` | o tiro de experiência na tela de escolha, quadro a quadro |
+| `_mira_hordas.js novato`, `medio` ou `bom` | dezenas de invasões inteiras jogadas em segundos por alguém inventado: até que onda chega, quanto dura e quanta vida custa cada uma |
+| `_mira_saque.js` | as 13 primeiras ondas: o kit médico, a troca de arma, a tela de fim e o recomeço |
+| `_mira_empurra.js` e `_mira_soco_tela.js` | o soco na invasão com dedos de verdade, e a tecla dele em todas as telas, nas duas mãos e sem giroscópio |
+| `_mira_soco_duelo.js` e `_mira_soco_srv.mjs` | o soco no duelo: na tela, e as regras direto no código do servidor |
 | `_mira_pve_area.js` e `_mira_oito.js` | foguete e BFG nos monstros, e as oito armas com o botão de verdade |
 | `_mira_duelo_area.js` e `_mira_dois_area.js` | foguete e BFG num duelo de três, e entre dois navegadores que se enxergam |
 | `_mira_area.mjs` | as regras da explosão direto no código do servidor: quem leva, quanto e quando |
@@ -643,6 +647,7 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `shared/config.js`, `call` | quantas olhadas fazem uma gravação, a contagem e o quanto é parecido demais |
 | `shared/config.js`, `who` | quanto pesa cada sinal de que a pessoa na mira está jogando |
 | `shared/config.js` → `weapons` | os tics, o pente e o chumbo de cada arma, direto do `info.c` |
+| `client/src/hordes.js` | quem vem em cada onda, em que levas, e em que onda chega cada arma |
 | `client/src/monsters.js` | de onde cada monstro ataca (`hold`), quantos tiros por rajada (`shots`) e o descanso entre elas (`again`) |
 | `client/src/shots.js` | velocidade, pontaria e dano do que eles jogam (`KINDS`) |
 | `client/src/steps.js` | quanto vale o seu passo |
@@ -689,7 +694,21 @@ arma carrega calado o que o celular escolheu da última vez.
 | `bfg` | BFG 9000 | carrega, solta uma bola e varre a frente | 100 a 800, e a varredura |
 | `chainsaw` | motosserra | corpo a corpo | 2 a 20 |
 
-O DOOM tem nove. A que falta é o soco, que é a motosserra fraca e foi tirado do jogo.
+O DOOM tem nove. A que falta é o soco, que aqui não é arma da lista: é uma tecla.
+
+### O soco
+
+`client/src/fist.js`, com a tabela em `FIST` (`arsenal.js`) e os números em
+`CONFIG.punch`. A arma abaixa como na recarga, o braço vem da direita, bate e sai, e a
+arma volta: 21 tics, 600 ms, com o golpe no sexto. É o `A_Punch` do DOOM, de 2 a 20.
+
+- Quem está com o dedo no gatilho não precisa soltar: o tiro para e continua sozinho.
+- A recarga segue por baixo do soco. Só a BFG carregando sai antes, para não perder o tiro.
+- A tecla fica laranja quando tem alguém ao alcance.
+- **Na invasão ele empurra.** Tudo que está a até 2,7 m e na sua frente leva o dano e voa
+  uns 3 m para trás, de uma vez só.
+- **No duelo é só dano**, até 1,8 m, em quem está na mira. Quem decide é o servidor
+  (`onPunch`), com relógio próprio: o soco não atrasa o tiro seguinte nem o contrário.
 
 ### Dano em área: o foguete e a BFG
 
@@ -722,8 +741,8 @@ de oito no primeiro que encontrar. Um tiro por pente, 4,1 s de um ao outro.
 
 Cada entrada carrega a tabela de estados da arma — os quadros de tiro com
 seus tics, os quadros de clarão, o som do tiro e os sons de meio de sequência.
-Só os sprites da arma escolhida são carregados, porque ela é uma só a partida
-inteira.
+Só os sprites da arma na mão são carregados. Na invasão, os da próxima vêm durante a
+onda anterior (`stock`), e a troca espera por eles: sem sinal, você segue com a que tem.
 
 `npm run check` cruza as três pontas que têm de concordar: a animação que o
 celular desenha, a cadência que o servidor aceita e os arquivos de sprite e
@@ -1394,6 +1413,29 @@ de estar é do outro lado da parede: aquele chega como um pontinho e lê como
 descolado do lugar, enquanto o vizinho a seis parece do tamanho certo. O anel
 agora é de 4,2 a 6,5 m, que é escala de sala.
 
+### As hordas
+
+`client/src/hordes.js` tem as duas tabelas que fazem a dificuldade, e são uma conta só:
+quem vem em cada onda e com que arma você recebe.
+
+- **Ondas ímpares dão arma nova** (`LADDER`): espingarda na 3, metralhadora na 5,
+  espingarda dupla na 7, plasma na 9, foguete na 11, BFG na 13. A primeira onda com ela é
+  para aproveitar, a segunda é a que cobra.
+- **Cada onda são três ou quatro levas.** Uma leva sai inteira do portal, e a próxima só
+  vem quando a anterior está no fim ou demorou demais. No máximo onze na sala, e três
+  demônios por vez.
+- Da 14 em diante repete a última, com mais um monstro em cada leva por onda.
+- **Entre uma e outra** cai um kit médico (25 de vida, se faltar) e, se for a hora, a arma.
+  Eles caem onde o último morreu e vêm até você (`loot.js`), porque ninguém vai andar
+  até o meio da sala olhando pelo celular.
+- Metralhadora, plasma e BFG têm mais no pente aqui (`invasionMags`). No duelo elas foram
+  seguradas para serem justas com quem está de pistola; monstro não reclama.
+- A motosserra fica de fora: quem chega perto é assunto do soco.
+
+Simulado com `_mira_hordas.js`, 60 partidas de cada: quem está começando cai entre a 6 e
+a 8, quem joga razoável na 12 ou 13, quem joga bem na 14 ou 15. Cada onda dura de 10 a 30
+segundos. Sem usar o soco, quem joga razoável para na 7 e quem joga bem na 8.
+
 ### Eles vêm pela frente
 
 Cada onda nasce num leque de setenta graus para cada lado de onde você está
@@ -1419,7 +1461,7 @@ Quem atira ou voa fica longe e ataca de lá: zumbi entre 4,2 e 5,2 m, imp e alma
 perdida entre 4,6 e 5,6, cacodemônio entre 5,4 e 6,2. Só o demônio vem morder. Os
 ataques vêm em rajada de dois ou três, mais devagar, e cada um espera a sua vez: de
 um começar até o outro começar passam de um a dois segundos (`LULL_S`), metade
-disso da décima onda em diante.
+disso da 14ª onda em diante.
 
 Desviar é sair do lugar. `steps.js` tira do acelerômetro o quanto o celular andou no
 último segundo, e o tiro vai em linha reta para onde você estava quando ele saiu.
@@ -1443,12 +1485,6 @@ não mate mais depressa quem fica parado.
 
 A primeira vez que alguma coisa vem voando, o jogo diz uma vez `Desvie: dê um passo
 para o lado`. Quem já desviou não vê.
-
-**Com a motosserra todos chegam perto.** Antes o cacodemônio parava fora do alcance
-dela, e a onda não acabava nunca.
-
-Numa partida simulada, com a espingarda e parado, o jogador dura 51 segundos (eram
-54). Desviando de seis em cada dez, 67.
 
 ### O que é do DOOM e o que teve que ceder
 

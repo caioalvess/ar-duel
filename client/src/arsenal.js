@@ -363,6 +363,40 @@ export const DOOM_WEAPONS = {
 
 export const DOOM_DEFAULT = 'pistol';
 
+/**
+ * The fist: S_PUNCH1 to S_PUNCH5.
+ *
+ * Not one of the weapons, because nobody carries it instead of one. It is on a
+ * key of its own, under whatever is in hand, so it has to be there and gone
+ * again before the gun is missed.
+ *
+ * `states`  the arm, as in info.c, near enough: four tics, four, five, four and
+ *           five there. DOOM counts the blow on the second of them, with the
+ *           arm half way out, since there is nothing to see it be early by.
+ *           Here what is hit leaves the ground, so it counts where the arm is
+ *           straight, and what comes before that is cut to keep it soon.
+ * `gun`     what the other hand does with the weapon: out of the way by `down`,
+ *           on its way back from `up`, and there, able to fire, at `home`.
+ * `drift`   how far each frame is from the middle: see `drift` above.
+ */
+export const FIST = {
+  axis: 161,
+  ready: 'pungd0',
+  states: [
+    st('pungb0', 3),
+    st('pungc0', 3),
+    st('pungd0', 6, { lands: true }),
+    st('pungc0', 3),
+    st('pungb0', 3),
+  ],
+  gun: { down: 4, up: 13, home: 21 },
+  drift: { pungb0: 122, pungc0: 84, pungd0: 14 },
+  sfx: 'dspunch',
+};
+
+/** Tics from the key to the blow. */
+export const landsAt = ({ states }) => sum(states.slice(0, states.findIndex((s) => s.lands)));
+
 const sum = (states) => states.reduce((n, s) => n + s.tics, 0);
 
 /**
@@ -439,6 +473,12 @@ export function reloadPlan(spec, ms) {
     knocks: cues.flatMap((c) => c.knocks.map(([at, units]) => ({ at: c.at * k + at, units }))),
   };
 }
+
+/** Each of them lying on the floor of the level, which is its portrait. */
+export const LYING = {
+  pistol: 'pista0', shotgun: 'shota0', ssg: 'sgn2a0', chaingun: 'mguna0',
+  rocket: 'launa0', plasma: 'plasa0', bfg: 'bfuga0', chainsaw: 'csawa0',
+};
 
 /** Every sprite any weapon can put on screen. */
 export function framesOf(spec) {

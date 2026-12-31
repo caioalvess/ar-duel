@@ -1,22 +1,25 @@
 // What follows what.
 //
-//   home ─ Invasão ─ weapon ─ match ─ how it went
+//   home ─ Invasão ─ match ─ how it went
 //        └ Duelo ─ the room, with everybody who has turned up ─ who is who
-//                                                    ranking ─ match ─┘
+//                  └ weapon ┘                        ranking ─ match ─┘
 //
-// Nobody types a name to shoot monsters, and nobody picks a mode twice. The
-// camera is asked for by the last button and not before, so backing out costs
-// nothing; the duel's room is the only screen that talks to anybody else.
+// Nobody types a name to shoot monsters, and nobody picks a mode twice. Nor a
+// weapon for the invasion, which starts everybody with the pistol and hands
+// out the rest: see hordes.js. The camera is asked for by the last button
+// before a match and not sooner, so backing out costs nothing; the duel's room
+// is the only screen that talks to anybody else.
 
 import { CONFIG } from '/shared/config.js';
 import { STAGE } from '/shared/protocol.js';
+import { DOOM_WEAPONS } from './arsenal.js';
 import { offerFullScreen } from './fullscreen.js';
+import { weaponAt } from './hordes.js';
 import { picture } from './ink.js';
 import { ranked } from './hud.js';
 import { keep, kept } from './saved.js';
 import { Scan } from './scan.js';
 import { Screens } from './screens.js';
-import { withArticle } from './stats.js';
 import { onView, view } from './view.js';
 
 /**
@@ -33,11 +36,15 @@ const KNOWS_MS = 8000;
  *  after that, a finger on one of them was still shooting. */
 const STRAY_MS = 700;
 
+/** What the first screen shoots with, whatever is carried in a duel. */
+const HOME_GUN = 'pistol';
+
 /** What of the photograph has to stay in sight, upright and lying down. */
 const FOCUS = { tall: { x: 0.2, y: 0.56 }, wide: { x: 0.56, y: 0.66 } };
 
 /** After the next picture is up, for work that would have held it back. */
 const shown = () => new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); });
+const after = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -49,8 +56,6 @@ export class Flow {
     /** What stands over a gun that is being chosen. */
     this.above = () => this.screens.above();
     this.mode = 'pve';
-    /** Where the weapon screen goes back to. */
-    this.from = 'home';
     /** How the call is going, as last heard, and when that was. */
     this.told = null;
     this.toldAt = 0;
@@ -65,14 +70,14 @@ export class Flow {
     on.home = (mode) => this.pick(mode);
     on.back = () => this.back();
     on.weapon = (key) => this.setWeapon(key, true);
-    on.gunsDone = () => (this.from === 'lobby' ? this.lobby() : this.play('gun-go'));
+    on.gunsDone = () => this.lobby();
     on.name = (name) => this.setName(name);
-    on.swap = () => this.guns('lobby');
+    on.swap = () => this.guns();
     on.enter = () => { this.setName(this.screens.name); this.play('lobby-go'); };
     on.resume = () => { this.screens.show(null); this.game.resume(); };
     on.leave = () => this.leave();
     on.again = () => this.play('end-again');
-    on.changeGun = () => this.guns(this.mode === 'pvp' ? 'lobby' : 'home');
+    on.changeGun = () => this.guns();
     on.out = () => this.home();
     const meant = (fn) => () => { if (performance.now() - this.armedAt > STRAY_MS) fn(); };
     on.skip = meant(() => this.skip());
@@ -85,6 +90,7 @@ export class Flow {
     game.on.room = () => this.roomChanged();
     game.on.trouble = (text) => this.screens.trouble(text);
     game.on.call = (m) => this.called(m);
+    game.on.gun = (key) => this.screens.award(key);
     game.onIdle = (now) => this.screens.update(now);
   }
 
@@ -106,7 +112,7 @@ export class Flow {
     });
 
     // Nobody has touched anything yet, and the first touch is a shot.
-    game.loadWeaponSfx(this.weapon, false);
+    game.loadWeaponSfx(HOME_GUN, false);
 
     await Promise.all([
       document.fonts.load('900 32px Handjet', 'Aã'),
@@ -136,6 +142,7 @@ export class Flow {
     this.game.tracker.stop();
     this.screens.trouble('');
     this.screens.show('home');
+    this.game.loadWeaponSfx(HOME_GUN, false);
     this.arm();
   }
 
@@ -146,9 +153,9 @@ export class Flow {
    */
   arm() {
     const wide = view.w > view.h;
-    this.game.behind(wide ? this.weapon : null, { cross: wide, gate: () => this.screens.gate() });
-    // It comes in all the same, for the next screen to open with.
-    if (!wide) this.game.bring(this.weapon);
+    this.game.behind(wide ? HOME_GUN : null, { cross: wide, gate: () => this.screens.gate() });
+    // It comes in all the same: it is what an invasion opens with.
+    if (!wide) this.game.bring(HOME_GUN);
   }
 
   /**
@@ -158,12 +165,18 @@ export class Flow {
    */
   async pick(mode) {
     this.game.sfx.unlock();
-    this.game.blank(this.weapon);
-    await shown();
-    setTimeout(() => {
-      if (mode === 'pvp') this.lobby();
-      else this.guns('home');
-    }, SHOT_MS);
+    this.game.blank(HOME_GUN);
+    const seen = shown().then(() => after(SHOT_MS));
+    this.mode = mode;
+    // Straight in, and from inside the tap: the phone is about to be asked for
+    // its camera and its sensors.
+    if (mode === 'pve') {
+      this.play('go-invasion', seen);
+      shown().then(() => this.game.summon());
+    } else {
+      await seen;
+      this.lobby();
+    }
   }
 
   back() {
@@ -175,17 +188,15 @@ export class Flow {
         this.game.watch(null);
         this.lobby();
       }
-    } else if (this.screens.now === 'guns' && this.from === 'lobby') this.lobby();
+    } else if (this.screens.now === 'guns') this.lobby();
     else this.home();
   }
 
   // ---------------------------------------------------------------- weapons
 
-  guns(from) {
-    this.from = from;
-    this.mode = from === 'lobby' ? 'pvp' : 'pve';
+  /** For a duel, where everybody chooses. */
+  guns() {
     this.screens.trouble('');
-    this.screens.setGunsButton(from === 'lobby' ? 'Usar esta' : 'Jogar');
     this.screens.show('guns');
     this.game.behind(this.weapon, { above: this.above });
     shown().then(() => this.game.loadWeaponSfx(this.weapon));
@@ -425,8 +436,11 @@ export class Flow {
 
   // --------------------------------------------------------------- the match
 
-  /** @param {string} button the one that was pressed, and that waits */
-  async play(button) {
+  /**
+   * @param {string} button the one that was pressed, and that waits
+   * @param {Promise} [seen] not before this, however quick the camera is
+   */
+  async play(button, seen) {
     const { game, screens } = this;
     screens.trouble('');
     const from = screens.now;
@@ -453,10 +467,13 @@ export class Flow {
         this.call();
         return;
       }
-      await game.play({ mode: this.mode, weapon: this.weapon });
+      await seen;
+      await game.play({ mode: this.mode, weapon: weaponAt(1) });
       screens.show(null);
     } catch (err) {
       console.error(err);
+      // The mark that was shot is there to be shot again.
+      if (from === 'home') screens.show('home');
       screens.busy(null);
       screens.trouble(err?.message || String(err));
     }
@@ -486,9 +503,8 @@ export class Flow {
       screens.setEnd({
         number: String(wave),
         title: `Você chegou na onda ${wave}`,
-        note: kills
-          ? `${count(kills, 'monstro derrubado', 'monstros derrubados')} com ${withArticle(weapon)}.`
-          : `Nenhum monstro derrubado com ${withArticle(weapon)}.`,
+        note: `${kills ? count(kills, 'monstro derrubado', 'monstros derrubados') : 'Nenhum monstro derrubado'}. Última arma: ${DOOM_WEAPONS[weapon].label}.`,
+        guns: false,
       });
     } else {
       const list = ranked(players);

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { CONFIG } from '../shared/config.js';
 import {
-  DOOM_WEAPONS, TIC_MS, UNIT_M, cadenceTics, framesOf, loadsItself, reloadPlan, soundsOf,
+  DOOM_WEAPONS, FIST, LYING, TIC_MS, UNIT_M, cadenceTics, framesOf, landsAt, loadsItself, reloadPlan, soundsOf,
 } from '../client/src/arsenal.js';
 
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'assets');
@@ -21,6 +21,13 @@ const offsets = JSON.parse(readFileSync(path.join(ASSETS, 'doom', 'offsets.json'
 
 const problems = [];
 const expect = (ok, what) => { if (!ok) problems.push(what); };
+
+/** A picture, and where it goes. */
+const drawn = (who, f) => {
+  expect(existsSync(path.join(ASSETS, 'doom', `${f}.png`)), `${who}: no picture for ${f}`);
+  expect(offsets[f], `${who}: no offsets for ${f}, so it would land anywhere`);
+};
+const heard = (who, s) => expect(existsSync(path.join(ASSETS, 'sfx', `${s}.wav`)), `${who}: no sound file for ${s}`);
 
 for (const [key, spec] of Object.entries(DOOM_WEAPONS)) {
   const gun = CONFIG.weapons[key];
@@ -42,13 +49,9 @@ for (const [key, spec] of Object.entries(DOOM_WEAPONS)) {
   }
   if (gun.blast) expect(Math.abs(gun.blast.reachM - gun.blast.damage * UNIT_M) < 0.05, `${key}: its blast does not reach as far as it is worth`);
 
-  for (const f of framesOf(spec)) {
-    expect(existsSync(path.join(ASSETS, 'doom', `${f}.png`)), `${key}: no picture for ${f}`);
-    expect(offsets[f], `${key}: no offsets for ${f}, so it would land anywhere`);
-  }
-  for (const s of soundsOf(spec)) {
-    expect(existsSync(path.join(ASSETS, 'sfx', `${s}.wav`)), `${key}: no sound file for ${s}`);
-  }
+  for (const f of framesOf(spec)) drawn(key, f);
+  for (const s of soundsOf(spec)) heard(key, s);
+  expect(existsSync(path.join(ASSETS, 'menu', `${LYING[key]}.png`)), `${key}: no portrait`);
 
   if (!gun.infiniteAmmo && !gun.selfLoading) {
     const plan = reloadPlan(spec, gun.reloadMs);
@@ -68,6 +71,14 @@ for (const [key, spec] of Object.entries(DOOM_WEAPONS)) {
 for (const key of Object.keys(CONFIG.weapons)) {
   expect(DOOM_WEAPONS[key], `${key}: in CONFIG.weapons but not in the arsenal`);
 }
+
+// The fist is on a key and not in the list, and the server has a say in it too.
+const { punch } = CONFIG;
+expect(landsAt(FIST) === punch.landsAt, `fist: lands ${landsAt(FIST)} tics in, and is counted ${punch.landsAt} in`);
+expect(FIST.gun.home === punch.tics, `fist: the gun is back after ${FIST.gun.home} tics, the server allows another after ${punch.tics}`);
+expect(FIST.gun.down <= punch.landsAt && FIST.gun.up > punch.landsAt, 'fist: it lands with the gun in the way');
+for (const { frame } of FIST.states) drawn('fist', frame);
+heard('fist', FIST.sfx);
 
 if (problems.length) {
   for (const p of problems) console.error('  x ' + p);

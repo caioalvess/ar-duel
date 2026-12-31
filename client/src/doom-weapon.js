@@ -14,9 +14,10 @@
 // axis is fixed and it is the wide frames that have to come in.
 
 import {
-  DOOM_WEAPONS, DOOM_DEFAULT, TIC_MS, TRAVEL_TICS, PIXEL_ASPECT,
+  DOOM_WEAPONS, DOOM_DEFAULT, FIST, TIC_MS, TRAVEL_TICS, PIXEL_ASPECT,
   WEAPON_TOP, WEAPON_BOTTOM, framesOf, reloadPlan,
 } from './arsenal.js';
+import { Fist } from './fist.js';
 import { PRINT, picture, printed } from './ink.js';
 import { Sheet } from './sheet.js';
 import { view } from './view.js';
@@ -148,6 +149,8 @@ const BOB_MAX = 7;            // DOOM units; the original goes to 16
  */
 const DIP = 0.5;
 const KNOCK_MS = 70;
+/** And how far for a punch, which needs the room. */
+const ASIDE = 0.86;
 
 const TRAVEL = WEAPON_BOTTOM - WEAPON_TOP;
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -206,17 +209,23 @@ export class DoomWeapon {
     this.pose = 0;
     this.stowed = 0;
 
+    /** The other hand. */
+    this.fist = new Fist();
+
     this._hand = 1;
     this.resize();
   }
 
   // ---------------------------------------------------------------- load
 
-  async load(pick) {
-    const key = DOOM_WEAPONS[pick] ? pick : DOOM_DEFAULT;
-    const spec = DOOM_WEAPONS[key];
-    this.asked = key;
+  /** Is every picture of it here? */
+  has(key) {
+    return framesOf(DOOM_WEAPONS[key]).every((name) => this.images.has(name));
+  }
 
+  /** Have a weapon's pictures here, and nothing else about it changed. */
+  async fetch(key) {
+    const spec = DOOM_WEAPONS[key];
     const meta = this.offsets.size
       ? null
       : await fetch('./assets/doom/offsets.json').then((r) => r.json());
@@ -224,9 +233,8 @@ export class DoomWeapon {
       this.offsets.set(name, OFFSET_FIXES[name] ? { ...o, ...OFFSET_FIXES[name] } : o);
     }
 
-    // Only this weapon's pictures: you carry one for the whole match. Each is
-    // dressed once for every way it can be lit, and drawn from then on. A
-    // missing frame draws as nothing.
+    // Only this weapon's pictures. Each is dressed once for every way it can be
+    // lit, and drawn from then on. A missing frame draws as nothing.
     const fires = new Set(spec.flash.map((s) => s.frame));
     const burning = spec.flashHasGun ? PRINT.plasma : PRINT.fire;
     await Promise.all(framesOf(spec).map(async (name) => {
@@ -242,13 +250,35 @@ export class DoomWeapon {
           : { lit: printed(img, PRINT.lit) }),
       });
     }));
+  }
+
+  /** And the arm's, for a match. */
+  async fetchFist() {
+    await Promise.all(FIST.states.map(async ({ frame }) => {
+      if (this.images.has(frame)) return;
+      const img = await picture(`./assets/doom/${frame}.png`);
+      if (img.width) this.images.set(frame, { w: img.width, h: img.height, mine: printed(img, PRINT.mine) });
+    }));
+  }
+
+  async load(pick) {
+    const key = DOOM_WEAPONS[pick] ? pick : DOOM_DEFAULT;
+    this.asked = key;
+    await this.fetch(key);
     // Sent for one weapon and then another before this one was in: the last
     // is the one that comes up. Until its pictures are all here the old one
     // stays in hand, whole. Halfway through a shot it is on a state that the
     // new one's table may not have.
     if (this.asked !== key) return this;
+    this.take(key);
+    return this;
+  }
+
+  /** This one from now on, out of sight. Its pictures have to be here. */
+  take(key) {
+    this.asked = key;
     this.key = key;
-    this.spec = spec;
+    this.spec = DOOM_WEAPONS[key];
 
     // When each firing state begins, in milliseconds from the first. One
     // longer than the table, so the last entry is where it ends.
@@ -258,7 +288,6 @@ export class DoomWeapon {
     this.ready = true;
     this.mode = 'down';
     this.resize();
-    return this;
   }
 
   // ------------------------------------------------------------ composition
@@ -311,6 +340,7 @@ export class DoomWeapon {
     // drawn in these, so it is one size whatever the gun had to come down to.
     this.pixel = wide ? own : Math.min(own, h / UPRIGHT_LINES);
     this.scale(this.pixel, w);
+    this.fist.compose(w, h, this.mid, this.pixel);
 
     this.pin = 200;
     this.travel = TRAVEL;
@@ -427,7 +457,13 @@ export class DoomWeapon {
 
   /** True when nothing stands between the trigger and a shot. */
   get up() {
-    return this.mode === 'ready' || this.mode === 'attack' || this.mode === 'windup';
+    return (this.mode === 'ready' || this.mode === 'attack' || this.mode === 'windup') && !this.fist.busy(this.now);
+  }
+
+  /** Out of the way, for the other arm. Whatever it was doing it goes on with. */
+  punch(now) {
+    this.fist.throw(now);
+    this.flash = null;
   }
 
   /** P_BringUpWeapon: from below the screen, sixteen tics. */
@@ -447,6 +483,7 @@ export class DoomWeapon {
     this.t0 = now;
     this.flash = null;
     this.plan = null;
+    this.fist.stop();
     // The motor stops. A shot already in the air is heard to its end.
     this.sfx?.hush?.('weapon');
   }
@@ -608,6 +645,7 @@ export class DoomWeapon {
 
   /** Are the hands working the gun, rather than pointing it? */
   get busyHands() {
+    if (this.fist.busy(this.now)) return true;
     if (this.mode === 'reload' || this.mode === 'raise' || this.mode === 'lower') return true;
     const { stow } = this.spec;
     if (this.mode !== 'attack' || !stow) return false;
@@ -634,7 +672,8 @@ export class DoomWeapon {
 
   /** Where the psprite is this frame: travel, sway and the sights. */
   place(dt, turn) {
-    const drop = this.dropAt(this.now - this.t0);
+    const drop = Math.max(this.dropAt(this.now - this.t0),
+      this.fist.drop(this.now) * ASIDE * (this.pin - this.restTop));
 
     const idle = this.mode === 'ready';
     const want = idle
@@ -703,6 +742,7 @@ export class DoomWeapon {
       this.blit(name, box, { shift: this.shiftOf(name), sink, ink: this.flash ? 'lit' : 'mine' });
       if (this.flash) this.drawFlash(box, sink);
     }
+    this.fist.draw(ctx, this, this.now);
     ctx.restore();
   }
 
