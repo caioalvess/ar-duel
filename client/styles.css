@@ -90,6 +90,21 @@ html, body {
   -webkit-touch-callout: none;
 }
 
+/* Opened from its icon, an iPhone lays the page out short of the screen by the
+   height of the clock, 797 of 844, and paints what is left at the bottom with
+   the background of the page. Nothing can be drawn there. It gives up the rest
+   to a page that asks for the whole height from the start, and a moment later
+   the window is as tall as the screen: view.js is watching for that. Percent
+   and `dvh` are of the short one, and do not count as asking.
+
+   Black, for that moment: it is the edge of the phone. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body { height: 100vh; }
+  html { background: #000; }
+}
+.icon, .icon body { height: 100vh; }
+.icon { background: #000; }
+
 h1, h2, p, ol, dl, dd { margin: 0; padding: 0; }
 ol { list-style: none; }
 i { font-style: normal; }

@@ -211,7 +211,7 @@ as barras abertas), 844×390 e 390×844 (pelo ícone da tela de início), 390×6
   mira é só o demônio, que veio morder.
 - Nada é repintado para ficar igual. Peça nova que mora na tela da arma passa pelo
   `Sheet`; camada que esvazia some.
-- Com "reduzir movimento" ligado, o portal da tela de início fica parado e as
+- Com "reduzir movimento" ligado, a tela de início inteira fica parada (portal, monstros e soldados) e as
   animações da página somem.
 
 ## Acesso

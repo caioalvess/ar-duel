@@ -5,6 +5,7 @@
 // pressed.
 
 import { DOOM_WEAPONS } from './arsenal.js';
+import { crowd, flyer, imp } from './cast.js';
 import { INK, PRINT, canvasOf, dither, fitPrint, keep, picture, printed } from './ink.js';
 import { drawPortal } from './portal.js';
 import { ranked, scoreRow } from './hud.js';
@@ -21,6 +22,9 @@ const LYING = {
 
 /** The portal on the first screen, in dots, and how often it turns. */
 const GATE = { rx: 39, ry: 57, ms: 80 };
+/** Where the one in the air is coming out of it, from the middle of it: to the
+ *  right, or to the left when the phone is lying and the name is on the right. */
+const FLIES = { x: 26, y: -32 };
 /** The larger of the two standing there, and of the six lying weapons: each
  *  set is drawn to one scale, so a dot is the same size on all of them. */
 const STANDING_BOX = { w: 74, h: 66 };
@@ -39,32 +43,6 @@ function rising(from, to, tall = 30, dot = 3) {
   return `url(${c.toDataURL()}) bottom / ${8 * dot}px ${tall * dot}px repeat-x, ${from}`;
 }
 
-/** What each of the three on the first screen has on. */
-const SUITS = ['#ff6b5a', '#37b3a8', '#ffc14d'];
-
-/**
- * Three of them and not one, because a duel is not always between two. The
- * one on the left has turned round and is shooting at the others.
- */
-function crowd(marine) {
-  const [left, right, front] = SUITS.map((suit) => printed(marine, { ...PRINT.monster, suit }));
-  const { w, h } = STANDING_BOX;
-  const c = canvasOf(w, h);
-  const ctx = c.getContext('2d');
-  const back = h - front.height - 8;
-  const draw = () => {
-    ctx.drawImage(right, w - right.width, back);
-    ctx.save();
-    ctx.scale(-1, 1);
-    ctx.drawImage(left, -left.width, back);
-    ctx.restore();
-    ctx.drawImage(front, Math.round((w - front.width) / 2), h - front.height);
-  };
-  draw();
-  keep(c, draw);
-  return c;
-}
-
 export class Screens {
   constructor() {
     this.now = 'home';
@@ -78,6 +56,7 @@ export class Screens {
     this._prints = new Map();
     this._gateAt = -Infinity;
     this._gate = null;
+    this._flyer = null;
     this._busy = null;
 
     document.documentElement.style.setProperty('--rising', rising(INK.hot, INK.paper));
@@ -124,8 +103,9 @@ export class Screens {
       this._prints.set(key, dress(await picture(`./assets/${file}.png`)));
     };
     await Promise.all([
-      load('imp', 'doom/mon/trooa1', (img) => printed(img, PRINT.monster)),
-      load('crowd', 'menu/playe2e8', crowd),
+      imp().then((c) => this._prints.set('imp', c)),
+      crowd().then((c) => this._prints.set('crowd', c)),
+      flyer().then((draw) => { this._flyer = draw; }),
       ...WEAPON_KEYS.map((key) => load(key, `menu/${LYING[key]}`, (img) => printed(img, PRINT.mine))),
     ]);
     el('gun-tabs').replaceChildren(...WEAPON_KEYS.map((key) => {
@@ -237,18 +217,34 @@ export class Screens {
     this._gateAt = -Infinity;
   }
 
-  /** The one thing that moves on the first screen. */
+  /** What moves on the first screen, which is everything that is alive. */
   update(now) {
     if (this.now !== 'home') return;
-    if (now - this._gateAt < (calm.matches ? 1e9 : GATE.ms)) return;
-    // Shot, it is one white shape: there is nothing to see turning in it.
-    if (el('go-invasion').classList.contains('shot')) return;
+    // Shot, it is one white shape: there is nothing to see moving in it.
+    const still = (id) => el(id).classList.contains('shot');
+    if (!calm.matches) {
+      if (!still('go-duel')) this._move('crowd', now);
+      if (!still('go-invasion')) this._move('imp', now);
+    }
+    if (now - this._gateAt < (calm.matches ? 1e9 : GATE.ms) || still('go-invasion')) return;
     this._gateAt = now;
     const c = el('home-portal');
     if (!c.width) return;
     const ctx = c.getContext('2d', { willReadFrequently: true });
+    const t = calm.matches ? 1400 : now;
     ctx.clearRect(0, 0, c.width, c.height);
-    drawPortal(ctx, c.width / 2, c.height / 2, GATE.rx, GATE.ry, calm.matches ? 1.4 : now / 1000);
+    drawPortal(ctx, c.width / 2, c.height / 2, GATE.rx, GATE.ry, t / 1000);
+    this._flyer?.(ctx, c.width / 2 + (view.w > view.h ? -FLIES.x : FLIES.x), c.height / 2 + FLIES.y, t);
+  }
+
+  /** Copied over only when it changed, which is a few times a second. */
+  _move(key, now) {
+    const print = this._prints.get(key);
+    if (!print?.at(now)) return;
+    const c = el(`home-${key}`);
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(print, 0, 0);
   }
 
   /** Where that portal stands on the page, for the light it throws. */

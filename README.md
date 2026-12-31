@@ -478,6 +478,7 @@ client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   flow.js              o que vem depois do que: início, arma, sala, gravação, partida, fim
   saved.js             o que o celular lembra: nome, arma e mão
   screens.js           essas telas
+  cast.js              quem está na tela de início, e a luta dos três soldados
   fullscreen.js        o jogo sem as barras do navegador, onde dá
   hud.js               o que aparece durante a partida, por modo
   ink.js               as cores da interface, e como cada figura é vestida
@@ -557,6 +558,11 @@ esfria o iPhone só o iPhone diz. O que mudou:
   perto perdia a cabeça e os pés.
 - A câmera em 1080p é só nitidez: o leitor recebe 320 pontos de lado de qualquer
   jeito. `?cam=720` pede a menor, para sentir no aparelho quanto ela esquenta.
+- **Aberto pelo ícone, o iPhone entrega a página mais curta que a tela** pela altura do
+  relógio: 797 de 844, e no que sobra embaixo pinta o fundo da página. Ali não dá para
+  desenhar nada. Ele só libera o resto para uma página que peça `100vh` no `html` e no
+  `body` já na abertura; `100%` e `dvh` não contam. O `view.js` vê a janela crescer e
+  leva tudo junto. Quem descobriu foi [este relato](https://livingsparks10.github.io/ios-pwa-status-bar-gap/).
 - Nos menus a câmera continua ligada de propósito. No iPhone, um minuto com ela
   desligada e o Safari pede permissão de novo. Mas vai devagar: 20 segundos sem
   servir para nada, no menu ou esperando alguém com o celular parado, e ela cai de 30
@@ -601,6 +607,9 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_chama_tela.js` | a tela da gravação em todos os estados e tamanhos, com oito nomes |
 | `_mira_chama_dois.js` | dois navegadores que se enxergam gravando um ao outro |
 | `_mira_espera.js` e `_mira_espera_tela.js` | esperar de arma na mão: o que funciona, o que não vai para o servidor, e se cabe |
+| `_mira_menu_vivo.js` | a tela de início se mexendo, em sete telas: o que muda, quanto custa, e os prints |
+| `_mira_luta.js` | a luta dos soldados quadro a quadro, no motor do Safari, e parada com "reduzir movimento" |
+| `_mira_icone.js` | a janela que cresce depois de aberta pelo ícone, em seis telas, e se tudo chega embaixo |
 | `_mira_economia.js` | a câmera que vai devagar, volta, e a que se recusa |
 | `_mira_luz.js` e `_mira_chega.js` | reconhecer contra a luz, e quem vem de longe para perto |
 | `_mira_chamada_srv.mjs` | quem grava quem, com gente chegando, saindo e caindo no meio |
