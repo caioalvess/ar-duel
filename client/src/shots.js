@@ -12,61 +12,23 @@
 // through the phone, what moves on the screen when you step is the ball: it
 // slides over and goes by.
 
-import { Sprite, Vector3 } from 'three';
-import { UNIT_M } from './arsenal.js';
+import { Sprite } from 'three';
+import { SHARE, THROWN, UNIT_M, roll } from '/shared/bestiary.js';
+import { Flight } from '/shared/flight.js';
 import { UNIT_W, cutout } from './cutouts.js';
 import { PRINT } from './ink.js';
 
 const TIC = 1 / 35;
-const UP = new Vector3(0, 1, 0);
 
-/**
- * The things that get thrown: two frames in flight, three for the burst.
- *
- * Projectile damage in DOOM is not in the state table, it is in
- * PIT_CheckThing: `damage = ((P_Random()%8)+1) * tmthing->info->damage`.
- * MT_TROOPSHOT carries 3 and MT_HEADSHOT carries 5, which is why the
- * cacodemon's ball hurts nearly twice as much as the imp's for the same
- * two pictures of fire.
- *
- * `speed` is metres a second and is not DOOM's, which is ten for both. That
- * crosses a room in half a second, and it takes most of one to see a thing
- * coming and be somewhere else. `stray` is how far off the line one may leave,
- * in degrees: they come in threes, and not every one of the three is for you.
- */
+/** What they look like: two frames in flight, three for the burst. */
 const KINDS = {
-  bal1: {
-    dress: PRINT.fire,
-    fly: ['bal1a0', 'bal1b0'],
-    burst: ['bal1c0', 'bal1d0', 'bal1e0'],
-    damage: { unit: 3, steps: 8 },
-    speed: 3.6,
-    stray: 4,
-  },
-  bal2: {
-    dress: PRINT.plasma,
-    fly: ['bal2a0', 'bal2b0'],
-    burst: ['bal2c0', 'bal2d0', 'bal2e0'],
-    damage: { unit: 5, steps: 8 },
-    speed: 3.2,
-    stray: 5,
-  },
-  /**
-   * A zombie's bullet, which in DOOM is not there to be seen: it hits or it
-   * does not, the instant it is fired. What DOOM does draw is the spark where
-   * one lands, and that is what comes across the room here. A_PosAttack's
-   * damage, and a third of its spread.
-   */
-  shot: {
-    dress: PRINT.fire,
-    fly: ['puffa0'],
-    size: 0.6,
-    burst: [],
-    damage: { unit: 3, steps: 5 },
-    speed: 4.6,
-    stray: 8,
-  },
+  bal1: { ...THROWN.bal1, dress: PRINT.fire, fly: ['bal1a0', 'bal1b0'], burst: ['bal1c0', 'bal1d0', 'bal1e0'] },
+  bal2: { ...THROWN.bal2, dress: PRINT.plasma, fly: ['bal2a0', 'bal2b0'], burst: ['bal2c0', 'bal2d0', 'bal2e0'] },
+  shot: { ...THROWN.shot, dress: PRINT.fire, fly: ['puffa0'], size: 0.6, burst: [] },
 };
+
+/** For what is not meant for you, it does not matter where you have gone. */
+const NOBODY = { at: { x: 0, y: 0, z: 0 } };
 
 const FLY_TICS = 4;
 const BURST_TICS = 6;
@@ -81,72 +43,10 @@ const BURST_TICS = 6;
  */
 const NEAREST_M = 2;
 const BURST_NEAREST_M = 4;
-/** Thrown at your face: how near the eyes it lands, and how far under them. */
+/** Thrown at your face: how near the eyes it lands. */
 const LANDS_M = 0.6;
-const AIM_M = 0.08;
-/** Wider of you than this and it has missed: half a head and half a ball. */
-const WIDE_M = 0.22;
-/** DOOM throws them one at a time. Out of a burst, each is worth this of one. */
-const SHARE = 2 / 3;
 /** One that goes by meets the wall behind you, this much further on. */
 const WALL_M = 1.6;
-
-export const roll = (d) => d.unit * (1 + Math.floor(Math.random() * d.steps));
-
-const OFF = new Vector3();
-
-/** Something on its way, in a straight line, to where you were. */
-export class Flight {
-  /**
-   * @param {Vector3} from where it leaves
-   * @param {Vector3} eye  and where you are looking out from
-   * @param {object} how   `speed` in metres a second, `stray` in degrees, and
-   *   `wide`, how far to one side of you it can go and still have got you
-   * @param {object} steps how far you have moved: see steps.js
-   */
-  constructor(from, eye, { speed, stray = 0, wide = WIDE_M }, steps) {
-    this.from = from.clone();
-    this.to = eye.clone();
-    this.to.y -= AIM_M;
-    this.dir = this.to.clone().sub(from);
-    /** How far it has to go to get to you, and how far it has gone. */
-    this.far = this.dir.length();
-    this.gone = 0;
-    this.dir.divideScalar(this.far);
-    // `(P_Random()-P_Random())`, which is mostly straight and now and then not.
-    const off = () => (Math.random() - Math.random()) * stray * (Math.PI / 180);
-    if (stray) {
-      this.dir.applyAxisAngle(UP, off());
-      this.dir.y += off() * 0.4;
-      this.dir.normalize();
-    }
-    this.speed = speed;
-    this.reach = wide;
-    this.steps = steps;
-    this.was = steps.at.clone();
-    this.at = from.clone();
-    /** Would it have got you, if you had stayed there? */
-    this.aimed = this.hits;
-  }
-
-  go(dt) {
-    this.gone += this.speed * dt;
-    // You have gone one way, which through a phone is the ball going the other.
-    this.at.copy(this.from).addScaledVector(this.dir, this.gone).add(this.was).sub(this.steps.at);
-    return this.at;
-  }
-
-  /** Metres until it gets to you, and then since it did. */
-  get left() {
-    return this.far - this.gone;
-  }
-
-  /** The way things are, is it going to get you? */
-  get hits() {
-    OFF.copy(this.at).sub(this.to);
-    return OFF.addScaledVector(this.dir, -OFF.dot(this.dir)).length() < this.reach;
-  }
-}
 
 export class Shots {
   /**
@@ -174,14 +74,19 @@ export class Shots {
     return Object.values(KINDS).flatMap((k) => [...k.fly, ...k.burst].map((name) => [name, k.dress]));
   }
 
-  /** @param {string} kind one of KINDS @param {Vector3} from */
-  throw(kind, from) {
+  /**
+   * @param {string} kind one of KINDS
+   * @param {{x: number, y: number, z: number}} from
+   * @param {{x: number, y: number, z: number}} [at] somebody else, whose own
+   *   phone knows whether it gets them. Here it is only to be seen.
+   */
+  throw(kind, from, at) {
     const kit = KINDS[kind];
     const sprite = new Sprite(cutout(this.textures.get(kit.fly[0])));
     sprite.renderOrder = 2;
     this.world.scene.add(sprite);
-    const flight = new Flight(from, this.world.camera.position, kit, this.steps);
-    const shot = { kind, kit, sprite, flight, x: from.x, y: from.y, z: from.z, t: 0, step: 0, burst: false, by: false };
+    const flight = at ? new Flight(from, at, kit, NOBODY) : new Flight(from, this.world.camera.position, kit, this.steps);
+    const shot = { kind, kit, away: !!at, sprite, flight, x: from.x, y: from.y, z: from.z, t: 0, step: 0, burst: false, by: false };
     this.live.push(shot);
     this.show(shot, kit.fly[0]);
     return shot;
@@ -209,6 +114,10 @@ export class Shots {
 
     const { x, y, z } = flight.go(dt);
     Object.assign(s, { x, y, z });
+    if (s.away && flight.left < LANDS_M) {
+      this.splash(s);
+      return;
+    }
     if (!s.by && flight.left < LANDS_M) {
       if (flight.hits) {
         this.land(s);
@@ -228,15 +137,19 @@ export class Shots {
 
   land(s) {
     const { kit } = s;
+    this.splash(s);
+    if (kit.burst.length) this.sfx?.play?.('dsfirxpl');
+    // The thing itself, which is still on the side it came from.
+    this.onHit(Math.round(roll(kit.damage) * SHARE), s);
+  }
+
+  /** What it does when it gets there, if it does anything. */
+  splash(s) {
     s.burst = true;
     s.step = 0;
     s.t = 0;
-    if (kit.burst.length) {
-      this.show(s, kit.burst[0]);
-      this.sfx?.play?.('dsfirxpl');
-    } else s.done = true;
-    // The thing itself, which is still on the side it came from.
-    this.onHit(Math.round(roll(kit.damage) * SHARE), s);
+    if (s.kit.burst.length) this.show(s, s.kit.burst[0]);
+    else s.done = true;
   }
 
   show(s, name) {

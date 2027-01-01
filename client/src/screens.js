@@ -5,7 +5,7 @@
 // pressed.
 
 import { DOOM_WEAPONS, LYING } from './arsenal.js';
-import { crowd, flyer, imp } from './cast.js';
+import { crowd, flyer, imp, party } from './cast.js';
 import { INK, PRINT, canvasOf, dither, fitPrint, keep, picture, printed } from './ink.js';
 import { drawPortal } from './portal.js';
 import { ranked, scoreRow } from './hud.js';
@@ -13,7 +13,16 @@ import { WEAPON_KEYS, shortName, weaponStats, withArticle } from './stats.js';
 import { onView, view } from './view.js';
 
 const el = (id) => document.getElementById(id);
-const NAMES = ['home', 'guns', 'lobby', 'call', 'pause', 'end'];
+const NAMES = ['home', 'party', 'guns', 'lobby', 'call', 'pause', 'end'];
+
+/** What each kind of room says while it fills up. */
+const ROOMS = {
+  duel: { alone: 'Chame a turma', in: 'Entrar no duelo' },
+  squad: { alone: 'Chame alguém', in: 'Entrar na invasão' },
+};
+
+/** The marks there are to shoot, and which screen each is on. */
+const MARKS = { invasion: 'home', duel: 'home', solo: 'party', coop: 'party' };
 
 /** The portal on the first screen, in dots, and how often it turns. */
 const GATE = { rx: 39, ry: 57, ms: 80 };
@@ -48,9 +57,10 @@ export class Screens {
     this.weapon = 'pistol';
     /** What the first screen's marks and the rest have been told to do. */
     this.on = {
-      home: () => {}, back: () => {}, weapon: () => {}, gunsDone: () => {}, name: () => {},
+      mark: () => {}, back: () => {}, weapon: () => {}, gunsDone: () => {}, name: () => {},
       swap: () => {}, enter: () => {}, resume: () => {}, leave: () => {}, again: () => {},
       changeGun: () => {}, out: () => {}, skip: () => {}, start: () => {}, guest: () => {}, record: () => {},
+      place: () => {}, move: () => {},
     };
     this._prints = new Map();
     this._gateAt = -Infinity;
@@ -65,12 +75,12 @@ export class Screens {
 
   _bind() {
     const press = (id, fn) => el(id).addEventListener('click', fn);
-    for (const mode of ['invasion', 'duel']) {
-      press(`go-${mode}`, () => {
+    for (const which of Object.keys(MARKS)) {
+      press(`go-${which}`, () => {
         // One shot picks one of them, and the other is not there after that.
         if (document.querySelector('.mark.shot')) return;
-        el(`go-${mode}`).classList.add('shot');
-        this.on.home(mode === 'duel' ? 'pvp' : 'pve');
+        el(`go-${which}`).classList.add('shot');
+        this.on.mark(which);
       });
     }
     for (const b of document.querySelectorAll('[data-back]')) b.addEventListener('click', () => this.on.back());
@@ -79,6 +89,8 @@ export class Screens {
     el('lobby-you').addEventListener('submit', (e) => { e.preventDefault(); el('name').blur(); this.on.enter(); });
     el('name').addEventListener('change', () => this.on.name(el('name').value.trim()));
     press('call-skip', () => this.on.skip());
+    press('call-mark', () => this.on.place());
+    press('call-move', () => this.on.move());
     press('call-go', () => this.on.start());
     press('call-now', () => this.on.start());
     press('call-guest', () => this.on.guest());
@@ -92,7 +104,7 @@ export class Screens {
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (this.now === 'pause') this.on.resume();
-      else if (['guns', 'lobby', 'call'].includes(this.now)) this.on.back();
+      else if (['party', 'guns', 'lobby', 'call'].includes(this.now)) this.on.back();
     });
   }
 
@@ -104,6 +116,8 @@ export class Screens {
     await Promise.all([
       imp().then((c) => this._prints.set('imp', c)),
       crowd().then((c) => this._prints.set('crowd', c)),
+      party(['right']).then((c) => this._prints.set('solo', c)),
+      party(['left', 'right']).then((c) => this._prints.set('coop', c)),
       flyer().then((draw) => { this._flyer = draw; }),
       ...WEAPON_KEYS.map((key) => load(key, `menu/${LYING[key]}`, (img) => printed(img, PRINT.mine))),
     ]);
@@ -127,7 +141,7 @@ export class Screens {
    */
   rehearse() {
     if (this.now !== 'home') return;
-    for (const name of ['guns', 'lobby']) {
+    for (const name of ['party', 'guns', 'lobby']) {
       const screen = el(name);
       screen.style.visibility = 'hidden';
       screen.hidden = false;
@@ -141,8 +155,10 @@ export class Screens {
 
   /**
    * @param {string|null} name which one, or null for the match itself
+   * @param {string} [title] what it is called this time, if that changes
    */
-  show(name) {
+  show(name, title) {
+    if (title) el(name).querySelector('h2').textContent = title;
     const was = this.now;
     this.now = name;
     document.body.dataset.screen = name || 'match';
@@ -189,6 +205,12 @@ export class Screens {
       }
       this.placeGate();
     }
+    if (this.now === 'party') {
+      for (const key of ['solo', 'coop']) {
+        const print = this._prints.get(key);
+        if (print) fitPrint(el(`party-${key}`), print);
+      }
+    }
     if (this.now === 'guns') {
       for (const b of el('gun-tabs').children) {
         const on = b.dataset.weapon === this.weapon;
@@ -220,9 +242,12 @@ export class Screens {
 
   /** What moves on the first screen, which is everything that is alive. */
   update(now) {
-    if (this.now !== 'home') return;
     // Shot, it is one white shape: there is nothing to see moving in it.
     const still = (id) => el(id).classList.contains('shot');
+    if (this.now === 'party' && !calm.matches) {
+      for (const key of ['solo', 'coop']) if (!still(`go-${key}`)) this._move(key, now, `party-${key}`);
+    }
+    if (this.now !== 'home') return;
     if (!calm.matches) {
       if (!still('go-duel')) this._move('crowd', now);
       if (!still('go-invasion')) this._move('imp', now);
@@ -239,10 +264,10 @@ export class Screens {
   }
 
   /** Copied over only when it changed, which is a few times a second. */
-  _move(key, now) {
+  _move(key, now, id = `home-${key}`) {
     const print = this._prints.get(key);
     if (!print?.at(now)) return;
-    const c = el(`home-${key}`);
+    const c = el(id);
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.drawImage(print, 0, 0);
@@ -250,6 +275,7 @@ export class Screens {
 
   /** Where that portal stands on the page, for the light it throws. */
   gate() {
+    if (this.now === 'party') return this._between();
     if (this.now !== 'home') return null;
     // It jumps when it is shot. The light it throws on the room does not:
     // that is a picture of the whole wall, and takes a frame to draw.
@@ -257,6 +283,17 @@ export class Screens {
     const r = el('home-portal').getBoundingClientRect();
     if (!r.width) return null;
     this._gate = { x: r.left + r.width / 2, y: r.top + r.height / 2, rx: r.width / 3.1, ry: r.height / 2.5 };
+    return this._gate;
+  }
+
+  /** There are two of them there, and the light of both is one from between
+   *  them. */
+  _between() {
+    const [a, b] = ['solo', 'coop'].map((key) => el(`party-${key}`).getBoundingClientRect());
+    if (!a.width || document.querySelector('.mark.shot')) return this._gate;
+    this._gate = {
+      x: (a.left + a.right + b.left + b.right) / 4, y: (a.top + a.bottom + b.top + b.bottom) / 4, rx: a.width * 0.3, ry: a.height * 0.4,
+    };
     return this._gate;
   }
 
@@ -387,11 +424,12 @@ export class Screens {
   }
 
   /** @param {Map|null} players null while there is no line to the server */
-  setRoom(players, meId, seats) {
+  setRoom(players, meId, seats, kind = 'duel') {
+    el('lobby').dataset.kind = kind;
     const list = players ? [...players.values()].sort((a, b) => a.slot - b.slot) : [];
     const others = list.filter((p) => p.id !== meId);
     el('lobby-who').querySelector('h2').textContent = !players ? 'Procurando a sala…'
-      : others.length ? `${list.length} na sala` : 'Chame a turma';
+      : others.length ? `${list.length} na sala` : ROOMS[kind].alone;
     const taken = list.map((p) => {
       const li = document.createElement('li');
       li.classList.toggle('me', p.id === meId);
@@ -418,7 +456,7 @@ export class Screens {
     const go = el('lobby-go');
     if (this._busy?.button === go) return;
     go.disabled = !players;
-    go.textContent = others.length ? 'Entrar no duelo' : 'Entrar e esperar';
+    go.textContent = others.length ? ROOMS[kind].in : 'Entrar e esperar';
   }
 
   // ------------------------------------------------------------------- call
@@ -430,8 +468,27 @@ export class Screens {
    */
   setAsk(name, skip) {
     el('call').dataset.stage = 'ask';
-    el('call-ask').lastElementChild.textContent = name;
+    this._ask('Aponte para', name);
     el('call-skip').textContent = skip;
+    this._found();
+  }
+
+  _ask(what, name) {
+    const [says, who] = el('call-ask').children;
+    if (says.textContent !== what) says.textContent = what;
+    if (who.textContent !== name) who.textContent = name;
+  }
+
+  /**
+   * Where the portal goes.
+   *
+   * @param {string} what @param {string} name whom that is about
+   * @param {string} hint and what to do about it, or nothing once it is there
+   */
+  setMark(what, name, hint) {
+    el('call').dataset.stage = hint ? 'mark' : 'marked';
+    this._ask(what, name);
+    if (hint) this.setHint(hint);
     this._found();
   }
 
@@ -473,12 +530,12 @@ export class Screens {
     this._found();
   }
 
-  /** @param {number} seconds */
-  setCount(seconds) {
+  /** @param {number} seconds @param {boolean} [duel] whoever has been recorded can be again */
+  setCount(seconds, duel = true) {
     if (el('call').dataset.stage === 'count' && el('call-count').textContent === String(seconds)) return;
     el('call').dataset.stage = 'count';
     el('call-count').textContent = String(seconds);
-    this._does('', true, true);
+    this._does('', duel, duel);
   }
 
   _does(go, guest, again) {
@@ -498,12 +555,14 @@ export class Screens {
 
   // ---------------------------------------------------------- pause and end
 
-  /** @param {boolean} [knows] can this phone tell one person from another? */
-  setPause(mode, knows) {
+  /** @param {boolean} [knows] can this phone tell one person from another?
+   *  @param {string} [by] whoever else it was that stopped it */
+  setPause(mode, knows, by = '') {
     const duel = mode === 'pvp';
     el('pause-guest').hidden = !duel || !knows;
     el('pause-title').textContent = duel ? 'Menu' : 'Pausa';
-    el('pause-note').textContent = duel ? 'O duelo não para: ainda podem te acertar.' : 'Os monstros esperam por você.';
+    el('pause-note').textContent = duel ? 'O duelo não para: ainda podem te acertar.'
+      : by ? `${by} pausou o jogo para vocês.` : 'Os monstros esperam por você.';
     el('pause').classList.toggle('duel', duel);
     el('pause-score').hidden = !duel;
   }
@@ -519,7 +578,8 @@ export class Screens {
   setEnd({ number, title, note, score = [], meId, guns = true }) {
     el('end-gun').hidden = !guns;
     el('end-number').textContent = number;
-    el('end-number').dataset.long = String(number.length);
+    // With a score under it there is not the room for a single figure either.
+    el('end-number').dataset.long = String(Math.max(number.length, score.length ? 2 : 1));
     el('end').querySelector('h2').textContent = title;
     el('end-note').textContent = note;
     this.setRanking('end-score', score, meId);

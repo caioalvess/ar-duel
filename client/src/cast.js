@@ -6,6 +6,7 @@
 // decided and nobody can lose.
 
 import { PRINT, canvasOf, keep, picture, printed } from './ink.js';
+import { drawPortal } from './portal.js';
 
 /** One step of the soldiers: four tics of the original, near enough. */
 export const BEAT_MS = 120;
@@ -92,6 +93,65 @@ export async function crowd() {
     if (next === beat) return false;
     beat = next;
     draw();
+    return true;
+  };
+  return c;
+}
+
+/** Seen from behind, aiming in and up at the portal, and where his feet are in
+ *  each of his pictures: from the left of it, and from the top. */
+const BACKS = { a: ['playa4a6', 17, 54], e: ['playe4e6', 24, 54], f: ['playf4f6', 29, 54], g: ['playg4g6', 17, 54] };
+/** A letter a beat, as above. They take turns, and neither is ever hit. */
+const HOLDS = {
+  right: 'eeefeeefefefeeeeeeeeefeeefeeeeee',
+  left: 'eeeeeeeeeeeefefeeefeeeeeefefeeee',
+};
+/** What it is all drawn on, in dots; the portal in it; and where they stand. */
+const PARTY = { w: 104, h: 110 };
+const DOOR = { x: 52, y: 49, rx: 31, ry: 44, ms: 80 };
+const STAND = { right: [87, 109], left: [17, 109] };
+
+/**
+ * One of you in front of the portal, or two. That is the whole difference
+ * between the two ways into an invasion, so it is the whole picture.
+ *
+ * @param {('left'|'right')[]} who which of them are there
+ */
+export async function party(who) {
+  const back = Object.entries(BACKS);
+  const [drawn, thing] = await Promise.all([
+    Promise.all(back.map(([, [file]]) => picture(`./assets/menu/${file}.png`))), imp(),
+  ]);
+  const cast = who.map((side) => ({
+    side,
+    prints: Object.fromEntries(back.map(([pose], i) => [pose, printed(drawn[i], { ...PRINT.monster, suit: SUITS[side] })])),
+  }));
+  const c = canvasOf(PARTY.w, PARTY.h);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  let last = -Infinity;
+  const draw = (t) => {
+    ctx.clearRect(0, 0, c.width, c.height);
+    drawPortal(ctx, DOOR.x, DOOR.y, DOOR.rx, DOOR.ry, t / 1000);
+    thing.at(t);
+    ctx.drawImage(thing, DOOR.x - 27, DOOR.y - 24);
+    const beat = Math.floor(t / BEAT_MS) % HOLDS.right.length;
+    for (const { side, prints } of cast) {
+      const pose = HOLDS[side][beat];
+      const [, left, top] = BACKS[pose];
+      const [x, y] = STAND[side];
+      ctx.save();
+      ctx.translate(x, y - top);
+      if (side === 'left') ctx.scale(-1, 1);
+      ctx.drawImage(prints[pose], -left - prints[pose].pad, 0);
+      ctx.restore();
+    }
+  };
+  draw(1400);
+  keep(c, () => draw(1400));
+  c.at = (t) => {
+    if (t - last < DOOR.ms) return false;
+    last = t;
+    draw(t);
     return true;
   };
   return c;

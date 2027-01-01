@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import qrcode from 'qrcode-terminal';
 import { Room } from './room.js';
+import { Squad } from './squad.js';
 import { homeCert } from './cert.js';
 import { CONFIG } from '../shared/config.js';
 
@@ -19,7 +20,6 @@ const SHARED = path.join(ROOT, 'shared');
 
 const PORT = Number(process.env.PORT || 8080);
 const USE_TLS = process.argv.includes('--lan') || process.argv.includes('--tls');
-const MAX_PER_ROOM = CONFIG.player.maxPlayers;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -147,7 +147,7 @@ function handler(req, res) {
   }
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, players: totalPlayers(), rooms: rooms.length }));
+    res.end(JSON.stringify({ ok: true, players: totalPlayers(), rooms: everywhere().length }));
     return;
   }
   serveStatic(req, res);
@@ -160,23 +160,29 @@ const server = home ? https.createServer({ key: home.key, cert: home.cert }, han
 
 // ---------------------------------------------------------------- matchmaking
 
-const rooms = [new Room('arena-1')];
+/** Against each other, and against the monsters. Whoever came for one never
+ *  lands in the other. */
+const halls = { duel: [new Room('arena-1')], squad: [] };
+const build = { duel: (n) => new Room(`arena-${n}`), squad: (n) => new Squad(`squad-${n}`) };
+let built = 1;
+
+const everywhere = () => [...halls.duel, ...halls.squad];
 
 function totalPlayers() {
-  return rooms.reduce((n, r) => n + r.size, 0);
+  return everywhere().reduce((n, r) => n + r.size, 0);
 }
 
-function pickRoom() {
+function pickRoom(kind) {
   // Everybody lands in the fullest room that still has space, so two phones
   // opening the link at the same time always meet.
   let best = null;
-  for (const r of rooms) {
-    if (r.size >= MAX_PER_ROOM) continue;
+  for (const r of halls[kind]) {
+    if (r.size >= r.seats) continue;
     if (!best || r.size > best.size) best = r;
   }
   if (!best) {
-    best = new Room('arena-' + (rooms.length + 1));
-    rooms.push(best);
+    best = build[kind](++built);
+    halls[kind].push(best);
   }
   return best;
 }
@@ -185,8 +191,10 @@ const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: false 
 
 wss.on('connection', (ws, req) => {
   // Whoever was cut off goes back to the people they were playing with.
-  const key = new URL(req.url, 'http://x').searchParams.get('k') || '';
-  const room = rooms.find((r) => key && r.knows(key)) || pickRoom();
+  const asked = new URL(req.url, 'http://x').searchParams;
+  const key = asked.get('k') || '';
+  const kind = asked.get('m') === 'squad' ? 'squad' : 'duel';
+  const room = halls[kind].find((r) => key && r.knows(key)) || pickRoom(kind);
   const player = room.add(ws, key);
   ws.isAlive = true;
 

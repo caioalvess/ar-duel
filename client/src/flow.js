@@ -1,20 +1,21 @@
 // What follows what.
 //
-//   home ─ Invasão ─ match ─ how it went
+//   home ─ Invasão ─ Solo ─ match ─ how it went
+//        │         └ Cooperativo ─ the room ─ where the portal goes ─ match
 //        └ Duelo ─ the room, with everybody who has turned up ─ who is who
 //                  └ weapon ┘                        ranking ─ match ─┘
 //
 // Nobody types a name to shoot monsters, and nobody picks a mode twice. Nor a
 // weapon for the invasion, which starts everybody with the pistol and hands
 // out the rest: see hordes.js. The camera is asked for by the last button
-// before a match and not sooner, so backing out costs nothing; the duel's room
-// is the only screen that talks to anybody else.
+// before a match and not sooner, so backing out costs nothing; and it is not
+// until there is a room that anybody else is talked to.
 
 import { CONFIG } from '/shared/config.js';
+import { weaponAt } from '/shared/hordes.js';
 import { STAGE } from '/shared/protocol.js';
 import { DOOM_WEAPONS } from './arsenal.js';
 import { offerFullScreen } from './fullscreen.js';
-import { weaponAt } from './hordes.js';
 import { picture } from './ink.js';
 import { ranked } from './hud.js';
 import { keep, kept } from './saved.js';
@@ -39,6 +40,9 @@ const STRAY_MS = 700;
 /** What the first screen shoots with, whatever is carried in a duel. */
 const HOME_GUN = 'pistol';
 
+/** What the link in a room's code says, for each kind of room. */
+const LINKS = { duel: 'duelo', squad: 'coop' };
+
 /** What of the photograph has to stay in sight, upright and lying down. */
 const FOCUS = { tall: { x: 0.2, y: 0.56 }, wide: { x: 0.56, y: 0.66 } };
 
@@ -51,11 +55,17 @@ const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export class Flow {
   constructor(game, weapon) {
     this.game = game;
-    this.screens = new Screens();
+    const screens = new Screens();
+    this.screens = screens;
     this.weapon = weapon;
     /** What stands over a gun that is being chosen. */
     this.above = () => this.screens.above();
     this.mode = 'pve';
+    /** Which kind of room, once there is one: see KEYS in net.js. */
+    this.kind = 'duel';
+    this.codes = {};
+    /** Where the portal goes, while that is being asked: `{ set, bearing }`. */
+    this.spot = null;
     /** How the call is going, as last heard, and when that was. */
     this.told = null;
     this.toldAt = 0;
@@ -67,7 +77,9 @@ export class Flow {
     this.armedAt = -Infinity;
 
     const { on } = this.screens;
-    on.home = (mode) => this.pick(mode);
+    on.mark = (which) => this.pick(which);
+    on.place = () => this.place();
+    on.move = () => this.unplace();
     on.back = () => this.back();
     on.weapon = (key) => this.setWeapon(key, true);
     on.gunsDone = () => this.lobby();
@@ -85,7 +97,9 @@ export class Flow {
     on.record = meant(() => game.net.sendAgain());
     on.guest = meant(() => this.guest());
 
-    game.on.pause = (mode) => this.paused(mode);
+    game.on.pause = (mode, by) => this.paused(mode, by);
+    game.on.resumed = () => screens.show(null);
+    game.on.squad = (m) => this.mustered(m);
     game.on.over = (result) => this.over(result);
     game.on.room = () => this.roomChanged();
     game.on.trouble = (text) => this.screens.trouble(text);
@@ -108,7 +122,7 @@ export class Flow {
     aim();
     onView(() => {
       aim();
-      if (this.screens.now === 'home') this.arm();
+      if (['home', 'party'].includes(this.screens.now)) this.arm();
     });
 
     // Nobody has touched anything yet, and the first touch is a shot.
@@ -121,7 +135,9 @@ export class Flow {
     ]);
 
     // Off the code on somebody else's screen: straight to where they are.
-    if (new URLSearchParams(location.search).has('duelo')) this.lobby();
+    const asked = new URLSearchParams(location.search);
+    const kind = Object.keys(LINKS).find((k) => asked.has(LINKS[k]));
+    if (kind) this.lobby(kind);
     else this.home();
 
     // With the first screen up and nothing happening on it.
@@ -163,32 +179,50 @@ export class Flow {
    * looks, how it sounds, and how long until the next screen. Counted from
    * the first picture of it, since a phone takes a moment to open the sound.
    */
-  async pick(mode) {
+  async pick(which) {
     this.game.sfx.unlock();
     this.game.blank(HOME_GUN);
     const seen = shown().then(() => after(SHOT_MS));
-    this.mode = mode;
     // Straight in, and from inside the tap: the phone is about to be asked for
     // its camera and its sensors.
-    if (mode === 'pve') {
-      this.play('go-invasion', seen);
-      shown().then(() => this.game.summon());
-    } else {
-      await seen;
-      this.lobby();
+    if (which === 'solo') {
+      this.mode = 'pve';
+      this.kind = 'duel';
+      this.play('go-solo', seen);
+      return;
     }
+    // It is going to be one, however many are in it.
+    if (which === 'invasion') shown().then(() => this.game.summon());
+    await seen;
+    if (which === 'invasion') this.party();
+    else this.lobby(which === 'coop' ? 'squad' : 'duel');
+  }
+
+  /** An invasion: alone, or with somebody. */
+  party() {
+    this.game.net.close();
+    this.screens.trouble('');
+    this.screens.show('party');
+    this.arm();
+  }
+
+  /** Is this the room of an invasion? */
+  get together() {
+    return this.kind === 'squad';
   }
 
   back() {
     if (this.screens.now === 'call') {
       if (this.whom === 0) this.skip();
       else {
+        this.spot = null;
         this.game.net.leave();
         this.disarm();
         this.game.watch(null);
         this.lobby();
       }
     } else if (this.screens.now === 'guns') this.lobby();
+    else if (this.screens.now === 'lobby' && this.together) this.party();
     else this.home();
   }
 
@@ -217,9 +251,10 @@ export class Flow {
 
   // --------------------------------------------------------------- the room
 
-  async lobby() {
+  async lobby(kind = this.kind) {
     const { game, screens } = this;
-    this.mode = 'pvp';
+    this.kind = kind;
+    this.mode = this.together ? 'pve' : 'pvp';
     screens.trouble('');
     screens.show('lobby');
     game.behind(null);
@@ -229,21 +264,24 @@ export class Flow {
     await shown();
     if (screens.now !== 'lobby') return;
     game.net.setName(screens.name);
-    game.net.connect();
-    // The model that finds people is five megabytes. It comes down while they
-    // are still turning up.
-    game.tracker.start();
-    game.tracker.rest(true);
-    if (this.code) return;
-    const address = new URL('/?duelo', location.origin).href;
+    game.net.connect(kind);
+    if (this.together) game.summon();
+    else {
+      // The model that finds people is five megabytes. It comes down while they
+      // are still turning up.
+      game.tracker.start();
+      game.tracker.rest(true);
+    }
+    const address = new URL(`/?${LINKS[kind]}`, location.origin).href;
+    screens.setCode(this.codes[kind] || null, address);
+    if (this.codes[kind]) return;
     try {
       const res = await fetch(`/qr?t=${encodeURIComponent(address)}`);
       if (!res.ok) throw new Error(res.status);
-      this.code = await res.json();
-      screens.setCode(this.code, address);
+      this.codes[kind] = await res.json();
+      if (this.kind === kind) screens.setCode(this.codes[kind], address);
     } catch (err) {
       console.error(err);
-      screens.setCode(null);
     }
   }
 
@@ -256,7 +294,8 @@ export class Flow {
     if (this.screens.now === 'call' && this.whom === null) this.drawCall();
     if (this.screens.now !== 'lobby') return;
     const { net } = this.game;
-    this.screens.setRoom(net.connected && net.id ? net.players : null, net.id, CONFIG.player.maxPlayers);
+    const { maxPlayers } = this.together ? CONFIG.squad : CONFIG.player;
+    this.screens.setRoom(net.connected && net.id ? net.players : null, net.id, maxPlayers, this.kind);
   }
 
   // ------------------------------------------------------------ who is who
@@ -270,12 +309,13 @@ export class Flow {
     const { game, screens } = this;
     this.told = null;
     game.behind(null);
-    screens.show('call');
+    screens.show('call', this.together ? 'Onde fica o portal' : 'Quem é quem');
+    this.spot = null;
     this.point(null);
     this.drawCall();
     game.net.call();
     // Three seconds is long enough to count and too short to load anything.
-    game.prepare({ mode: 'pvp', weapon: this.weapon });
+    if (!this.together) game.prepare({ mode: 'pvp', weapon: this.weapon });
   }
 
   called(m) {
@@ -289,6 +329,84 @@ export class Flow {
     // Somebody who is not playing first, if that is what it is on.
     if (this.whom !== 0) this.point(m.stage === STAGE.SIGN && m.aim ? m.aim : null);
     if (this.whom === null) this.drawCall();
+  }
+
+  // ------------------------------------------------- where the portal goes
+
+  /**
+   * How far the others have got, in an invasion. There is one portal and all of
+   * them see it in the same place, because each of them says where that is:
+   * they point their phones at one spot of the wall and press. Nothing else
+   * about the room has to be known, and nobody has to be found in it.
+   */
+  mustered(m) {
+    if (this.screens.now !== 'call' || this.game.playing) return;
+    this.told = m;
+    this.toldAt = performance.now();
+    if (m.stage === STAGE.GO && this.spot?.set) this.join(m);
+    else this.drawCall();
+  }
+
+  /** The portal under the crosshair, going where it goes. */
+  seek() {
+    if (this.spot) return;
+    this.disarm();
+    this.spot = { set: false };
+    this.game.watch({ place: this.spot, each: () => this.watching() });
+  }
+
+  /** There. */
+  place() {
+    const { game, spot } = this;
+    if (!spot || spot.set) return;
+    spot.set = true;
+    spot.bearing = -game.look.yaw;
+    game.sfx.play('portal', { channel: 'portal' });
+    navigator.vibrate?.(30);
+    game.net.sendMark();
+    this.drawCall();
+  }
+
+  /** Or not. It is this phone's own business: the others only wait for it. */
+  unplace() {
+    if (!this.spot || this.told?.stage === STAGE.COUNT) return;
+    this.spot.set = false;
+    this.drawCall();
+  }
+
+  async join({ at, wave, rest }) {
+    const { game, screens, spot } = this;
+    if (spot.going) return;
+    spot.going = true;
+    await game.play({ mode: 'pve', weapon: weaponAt(rest ? wave + 1 : wave), squad: { at, bearing: spot.bearing } });
+    // Gone back out in the meantime.
+    if (this.spot !== spot) {
+      game.stop();
+      return;
+    }
+    this.spot = null;
+    game.watch(null);
+    screens.show(null);
+  }
+
+  /** The same place for all of them, and each a little to one side of it. */
+  drawMark() {
+    const { told, screens, game: { net } } = this;
+    this.seek();
+    const all = [...net.players.values()].sort((a, b) => a.slot - b.slot);
+    const me = all.findIndex((p) => p.id === net.id);
+    if (this.spot.set) {
+      if (told.stage === STAGE.COUNT) this.watching();
+      else {
+        const late = all.filter((p) => !p.marked && p.id !== net.id);
+        screens.setMark(late.length ? 'Falta' : 'Quase lá', late.map((p) => p.name).join(' e '), '');
+      }
+      return;
+    }
+    const [left, right] = [all[me - 1], all[me + 1]];
+    if (right) screens.setMark('Fique à esquerda de', right.name, 'Mirem no mesmo ponto');
+    else if (left) screens.setMark('Fique à direita de', left.name, 'Mirem no mesmo ponto');
+    else screens.setMark('Escolha o lugar do', 'Portal', 'Mire numa parede');
   }
 
   async go() {
@@ -326,8 +444,12 @@ export class Flow {
    * @param {string} go there are enough to start without the rest
    */
   wait(what, go = '') {
+    if (this.spot) {
+      this.spot = null;
+      this.game.watch(null);
+    }
     this.screens.setEarly(what, go);
-    this.game.early(this.weapon);
+    this.game.early(this.together ? HOME_GUN : this.weapon);
   }
 
   disarm() {
@@ -340,7 +462,7 @@ export class Flow {
     const { game, screens, told } = this;
     const now = performance.now();
     if (this.whom === null) {
-      if (told?.stage === STAGE.COUNT) screens.setCount(Math.max(1, Math.ceil((told.in - (now - this.toldAt)) / 1000)));
+      if (told?.stage === STAGE.COUNT) screens.setCount(Math.max(1, Math.ceil((told.in - (now - this.toldAt)) / 1000)), !this.together);
       return;
     }
     // Shot down with the back turned.
@@ -401,7 +523,11 @@ export class Flow {
     }
     const all = [...net.players.values()].sort((a, b) => a.slot - b.slot);
     const missing = all.filter((p) => p.calling && !p.signed);
-    const late = all.filter((p) => !p.calling);
+    const late = all.filter((p) => !p.calling && !p.playing);
+    if (this.together && told && told.stage !== STAGE.WAIT) {
+      this.drawMark();
+      return;
+    }
     // Two fit in the title. More than that are counted there, and listed.
     const who = (some) => (some.length > 2 ? `${some.length} pessoas` : some.map((p) => p.name).join(' e '));
     const list = (some) => (some.length > 2 ? some.map((p) => p.name) : []);
@@ -414,7 +540,7 @@ export class Flow {
       const both = who(late);
       this.wait(
         late.length < 2 ? `Falta ${both} entrar` : `Faltam ${both.length > 16 ? `${late.length} pessoas` : both}`,
-        all.length - late.length > 1 ? 'Começar já' : '',
+        !this.together && all.length - late.length > 1 ? 'Começar já' : '',
       );
       return;
     }
@@ -463,7 +589,7 @@ export class Flow {
       // Changed their mind on the way in.
       if (screens.now !== from) return;
       if (!able) throw new Error(game.tracker.why);
-      if (this.mode === 'pvp') {
+      if (this.mode === 'pvp' || this.together) {
         this.call();
         return;
       }
@@ -473,15 +599,16 @@ export class Flow {
     } catch (err) {
       console.error(err);
       // The mark that was shot is there to be shot again.
-      if (from === 'home') screens.show('home');
+      if (from === 'party') screens.show('party');
       screens.busy(null);
       screens.trouble(err?.message || String(err));
     }
   }
 
-  paused(mode) {
+  /** @param {number} [by] whoever else it was that stopped it */
+  paused(mode, by) {
     const { game, screens } = this;
-    screens.setPause(mode, game.tracker.knows);
+    screens.setPause(mode, game.tracker.knows, by ? game.net.players.get(by)?.name : '');
     if (mode === 'pvp') {
       screens.setRanking('pause-score', [...game.net.players.values()].filter((p) => p.playing), game.net.id);
     }
@@ -496,10 +623,20 @@ export class Flow {
     else this.over(result);
   }
 
-  over({ mode, wave, kills, weapon, players, meId }) {
+  over({ mode, squad, wave, kills, weapon, players, meId }) {
     const { screens, game } = this;
     game.behind(null);
-    if (mode === 'pve') {
+    if (squad) {
+      const total = players.reduce((n, p) => n + (p.kills || 0), 0);
+      screens.setEnd({
+        number: String(wave),
+        title: `Vocês chegaram na onda ${wave}`,
+        note: `${total ? count(total, 'monstro derrubado', 'monstros derrubados') : 'Nenhum monstro derrubado'}. Última arma: ${DOOM_WEAPONS[weapon].label}.`,
+        score: ranked(players),
+        meId,
+        guns: false,
+      });
+    } else if (mode === 'pve') {
       screens.setEnd({
         number: String(wave),
         title: `Você chegou na onda ${wave}`,

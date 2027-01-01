@@ -1,5 +1,7 @@
 import { blastAt, sweepRoll } from '/shared/blast.js';
 import { CONFIG } from '/shared/config.js';
+import { NEWS } from '/shared/protocol.js';
+import { HEALS, LADDER, SHUT_MS, UNEVEN, fan, hordeAt, nextOut, spoilsOf, weaponAt } from '/shared/hordes.js';
 import { World } from './world.js';
 import { DoomWeapon, DOOM_WEAPONS, DOOM_DEFAULT } from './doom-weapon.js';
 import { FIST, LYING, TIC_MS, UNIT_M, chargeTics, noisesOf, shotsPerPull, soundsOf } from './arsenal.js';
@@ -22,10 +24,10 @@ import { Scan } from './scan.js';
 import { pickTarget, strangerAt, resolveHit, distanceOf, nearestOf } from './hitbox.js';
 import { hitBody } from './body.js';
 import { Blood } from './blood.js';
-import { BITERS, LADDER, MOST, hordeAt, weaponAt } from './hordes.js';
 import { Loot } from './loot.js';
-import { BESTIARY, Monsters } from './monsters.js';
+import { Monsters } from './monsters.js';
 import { Portals } from './portal.js';
+import { Puppets } from './puppets.js';
 import { MenuRoom } from './room.js';
 import { stage, view, onView } from './view.js';
 import { Vector3 } from 'three';
@@ -77,30 +79,9 @@ const rollOf = ({ unit, steps }) => unit * (1 + Math.floor(Math.random() * steps
 
 /** How far off a portal opens, in metres. */
 const GATE_M = [5.6, 6.4];
-/** One comes through it as long after the last as its wave says, give or take
- *  this much of it. */
-const UNEVEN = [0.8, 1.2];
-/** It stays open this long behind the last of them. */
-const SHUT_MS = 900;
 
-/**
- * How wide they fan out once they are through, each side of the portal.
- *
- * Forty degrees against a camera that sees about twenty each side upright:
- * wide enough that the ones on the ends have to be followed, and nobody ends
- * up behind you.
- */
-const FAN = (40 * Math.PI) / 180;
-
-/** Between the last of one wave and the first of the next, and the same when
- *  there is a new gun to get hold of in the meantime. */
-const REST_MS = 2600;
-const NEW_GUN_MS = 3900;
-
-/** What lies on the floor after a wave, and how much of your health is in it:
- *  DOOM's medikit, which is worth just that. */
+/** What lies on the floor after a wave: DOOM's medikit. */
 const MEDIKIT = 'doom/media0';
-const HEALS = 25;
 /** And the guns, all but the one you start with. */
 const lying = (key) => `menu/${LYING[key]}`;
 const SPOILS = [MEDIKIT, ...LADDER.slice(1).map(([, key]) => lying(key))];
@@ -135,7 +116,11 @@ class Game {
     /** Where the last shot at somebody went in, out in the room. */
     this.wound = new Vector3();
     this.steps = new Steps(this.look);
-    this.monsters = new Monsters(this.world, this.sfx, this.steps);
+    /** Those of an invasion alone, and those of one with somebody else in it.
+     *  `monsters` is whichever it is. */
+    this.alone = new Monsters(this.world, this.sfx, this.steps);
+    this.puppets = new Puppets(this.world, this.sfx, this.steps, this.alone);
+    this.monsters = this.alone;
     this.portals = new Portals(this.world, this.sfx);
     this.loot = new Loot(this.world);
     this.curtain = new Curtain(document.getElementById('curtain'));
@@ -143,6 +128,9 @@ class Game {
 
     /** 'pvp' against other phones, 'pve' against DOOM. */
     this.mode = 'pve';
+    /** Together: where this phone stands, and which way the portal is. Null for
+     *  an invasion alone, and for a duel. */
+    this.squad = null;
     this.wave = 0;
     this.kills = 0;
     this.nextWaveAt = 0;
@@ -262,7 +250,7 @@ class Game {
     this.hot = false;
 
     /** What the match has to say to whatever is running it. */
-    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {}, call: () => {}, gun: () => {} };
+    this.on = { over: () => {}, pause: () => {}, room: () => {}, trouble: () => {}, call: () => {}, gun: () => {}, squad: () => {}, resumed: () => {} };
 
     this._bind();
     this.world.renderer.setAnimationLoop((t) => this.frame(t));
@@ -286,6 +274,8 @@ class Game {
     this.input.onAds = (on) => this.setAds(on);
     this.input.onSwapHand = () => this.setHand(this.weapon.hand === 'left' ? 'right' : 'left');
     this.input.onPause = () => this.pause();
+    /** What is said of an invasion together: see NEWS in protocol.js. */
+    this.happened = this._news();
     document.getElementById('down').addEventListener('click', () => {
       if (!this.alive && this.now >= this.backAt) this.net.sendRespawn();
     });
@@ -303,10 +293,11 @@ class Game {
       this.countRivals();
       this.on.room();
       if (!this.playing || p.id === this.net.id) return;
+      this.showMates();
       if (p.playing && !was?.playing) {
         this.hud.killfeed(`${p.name} entrou`);
         // It happens by itself, and sooner if somebody has been told.
-        if (!p.signed && this.tracker.knows) this.hud.hint(`Mire em ${p.name} para gravar`, 5000);
+        if (!this.squad && !p.signed && this.tracker.knows) this.hud.hint(`Mire em ${p.name} para gravar`, 5000);
       }
       else if (!p.playing && was?.playing) this.hud.killfeed(`${p.name} saiu`);
     };
@@ -314,7 +305,9 @@ class Game {
     n.left = (id, gone) => {
       this.countRivals();
       this.on.room();
-      if (this.playing && gone?.playing) this.hud.killfeed(`${gone.name} saiu`);
+      if (!this.playing || !gone?.playing) return;
+      this.hud.killfeed(`${gone.name} saiu`);
+      this.showMates();
     };
 
     n.hit = (m) => {
@@ -393,9 +386,26 @@ class Game {
       this.on.room();
       if (!this.playing) return;
       this.hp = m.you.hp;
+      if (this.squad) {
+        this.monsters.clear();
+        if (!m.you.alive) return;
+      }
       this.ammo = this.gun.mag;
       this.reloading = false;
       this.rise();
+    };
+
+    n.squad = (m) => (this.playing ? this.squadSays(m) : this.on.squad(m));
+    n.tick = ({ n: clock, m: rows, e: news }) => {
+      if (!this.playing || !this.squad) return;
+      for (const [what, ...rest] of news) this.happened[what]?.(...rest);
+      this.monsters.heard(clock, rows);
+    };
+    n.over = (m) => {
+      if (!this.playing || !this.squad) return;
+      for (const p of this.net.players.values()) p.kills = m.kills[p.id] ?? p.kills;
+      this.wave = Math.max(m.wave, this.wave);
+      this.on.over(this.stop());
     };
 
     this.tracker.onError = (e) => (this.playing ? this.hud.hint(e, 5000) : this.on.trouble(e));
@@ -467,7 +477,7 @@ class Game {
     const wanted = [this.weapon.load(weapon), this.weapon.fetchFist(), this.blood.load()];
     const { projectile } = DOOM_WEAPONS[weapon];
     if (projectile) wanted.push(this.bolts.load(projectile.kind));
-    if (mode === 'pve') wanted.push(this.monsters.load(), this.loot.load(SPOILS));
+    if (mode === 'pve') wanted.push(this.puppets.load(), this.loot.load(SPOILS));
     else wanted.push(this.curtain.load());
     await Promise.all(wanted.map((w) => w.catch((e) => console.error(e))));
     await Promise.race([sounds, new Promise((done) => { setTimeout(done, 700); })]);
@@ -476,14 +486,21 @@ class Game {
   /** What an invasion needs and a duel does not, for as soon as it is known
    *  that it is going to be one. */
   summon() {
-    this.monsters.load();
+    this.puppets.load();
     this.loot.load(SPOILS);
   }
 
-  /** Into a match. The camera is open by now, and so is the line, if any. */
-  async play({ mode, weapon }) {
+  /**
+   * Into a match. The camera is open by now, and so is the line, if any.
+   *
+   * @param {{at: object, bearing: number}} [o.squad] where this phone stands in
+   *   an invasion with somebody else in it: see `stand` in puppets.js
+   */
+  async play({ mode, weapon, squad = null }) {
     await this.prepare({ mode, weapon });
     this.early(null);
+    this.squad = squad;
+    this.monsters = squad ? this.puppets : this.alone;
     this.arm(weapon);
 
     this.hud.reset(mode);
@@ -495,6 +512,7 @@ class Game {
     if (mode === 'pve') {
       this.tracker.stop();
       this.beginInvasion();
+      if (squad) this.joinSquad(weapon);
     } else {
       this.countRivals();
       this.tracker.afresh();
@@ -525,7 +543,7 @@ class Game {
 
   /** This weapon from now on, and full. */
   wield(weapon) {
-    const mag = this.mode === 'pve' && CONFIG.invasionMags[weapon];
+    const mag = (this.mode === 'pve' || this.net.kind === 'squad') && CONFIG.invasionMags[weapon];
     this.gun = mag ? { ...GUNS[weapon], mag } : GUNS[weapon];
     this.trading = null;
     this.ammo = this.gun.mag;
@@ -590,6 +608,7 @@ class Game {
    */
   stop() {
     const result = {
+      squad: !!this.squad,
       mode: this.mode, wave: this.wave, kills: this.kills, weapon: this.weapon.key,
       meId: this.net.id, players: [...this.net.players.values()].filter((p) => p.playing).map((p) => ({ ...p })),
     };
@@ -613,17 +632,20 @@ class Game {
     this.blood.draw();
     this.weapon.lower(this.now);
     this.world.render();
-    if (this.mode === 'pvp') {
-      this.net.leave();
-      this.tracker.rest(true);
-    }
+    if (this.mode === 'pvp' || this.squad) this.net.leave();
+    if (this.mode === 'pvp') this.tracker.rest(true);
+    this.squad = null;
     this.wakeLock?.release?.().catch(() => { /* already gone */ });
     this.wakeLock = null;
     return result;
   }
 
-  /** The monsters stop for this. People do not, and are told so. */
-  pause() {
+  /**
+   * The monsters stop for this. People do not, and are told so.
+   *
+   * @param {number} [by] whoever of the others it was that stopped them
+   */
+  pause(by = 0) {
     if (!this.playing || this.paused) return;
     this.paused = true;
     this.input.setAiming(false);
@@ -632,11 +654,14 @@ class Game {
       this.stoppedAt = performance.now();
       this.steps.stop();
     } else this.mind();
-    this.on.pause(this.mode);
+    if (this.squad && !by) this.net.sendPause(true);
+    this.on.pause(this.mode, by);
   }
 
-  resume() {
+  /** @param {boolean} [told] it was one of the others */
+  resume(told = false) {
     if (!this.paused) return;
+    if (this.squad && !told) this.net.sendPause(false);
     if (this.mode === 'pve') {
       this.held += performance.now() - this.stoppedAt;
       this.steps.start();
@@ -701,9 +726,12 @@ class Game {
    *
    * @param {object|null} looking null for the end of it. `scan` is the
    *   recording there is to make, or null while there is none; `done` is told
-   *   what came of it, and `each` is called on every frame.
+   *   what came of it, and `each` is called on every frame. With `place` it is
+   *   not somebody that is looked for but somewhere to put the portal.
    */
   watch(looking) {
+    if (this.looking?.place) this.portals.remove(this.looking.place.gate);
+    if (looking?.place) looking.place.gate = this.portals.open(-this.look.yaw, CONFIG.squad.gateM, true);
     this.looking = looking;
     this.aim = null;
     this.crosshair.reset();
@@ -1332,7 +1360,11 @@ class Game {
     this.loot.clear();
     this.horde = null;
     this.owed = null;
-    this.monsters.onPlayerHit = (dmg, from) => this.takeHit(dmg, from);
+    this.monsters.onPlayerHit = (dmg, from) => {
+      // Together it is the server that keeps count, and it is told.
+      if (this.squad && this.alive) this.net.sendHurt(dmg, from.id || 0);
+      this.takeHit(dmg, from);
+    };
     this.monsters.onKill = ({ x, y, z }) => {
       this.kills++;
       this.fell = { x, y, z };
@@ -1342,6 +1374,122 @@ class Game {
     this.steps.start();
     this.nextWaveAt = this.now + 1800;
     this.hud.setWave(1);
+  }
+
+  /** Into the same one as the others, from where this phone stands. */
+  joinSquad(weapon) {
+    const { at, bearing } = this.squad;
+    this.monsters.stand(at, bearing);
+    this.monsters.onClaim = (hits, fist) => this.net.sendClaim(hits, fist);
+    this.net.enter(weapon);
+    this.showMates();
+  }
+
+  /** Stopped, or going again, or back on a line that had dropped. */
+  squadSays({ at, paused, wave, rest, open }) {
+    if (!this.squad) return;
+    this.monsters.stand(at, this.squad.bearing);
+    this.wave = wave;
+    this.hud.setWave(Math.max(1, wave));
+    // Whatever was handed out in the meantime.
+    const gun = weaponAt(rest ? wave + 1 : wave);
+    if (![this.weapon.key, this.owed, this.trading].includes(gun)) {
+      this.owed = gun;
+      this.stock(gun);
+    }
+    if (open && !this.gate) this.openGate(wave);
+    if (paused && !this.paused) this.pause(paused);
+    else if (!paused && this.paused) {
+      this.resume(true);
+      this.on.resumed();
+    }
+  }
+
+  /** What each piece of news does here: see NEWS in shared/protocol.js. */
+  _news() {
+    const mine = (id) => id === this.net.id;
+    const who = (id) => this.net.players.get(id);
+    return {
+      [NEWS.WAVE]: (wave) => this.openGate(wave),
+      [NEWS.SHUT]: () => {
+        this.portals.close(this.gate);
+        this.gate = null;
+      },
+      [NEWS.SAY]: (name, id) => { if (mine(id)) this.sfx.play(name); },
+      [NEWS.THROW]: (m, id) => {
+        this.monsters.threw(m, mine(id) ? null : who(id)?.at);
+        if (mine(id)) this.duckLesson();
+      },
+      [NEWS.RUSH]: (m, id) => {
+        if (!mine(id)) return;
+        this.monsters.rushed(m);
+        this.duckLesson();
+      },
+      [NEWS.KILL]: (m, id) => {
+        this.monsters.fell(m);
+        if (mine(id)) this.kills++;
+      },
+      [NEWS.LIFE]: (id, hp, m) => {
+        const p = who(id);
+        if (p) p.hp = hp;
+        this.showMates();
+        if (!mine(id)) return;
+        // What got you in the air here has been felt already. Teeth have not.
+        const lost = this.hp - hp;
+        this.hp = hp;
+        if (lost > 0) this.stung(this.wayTo(this.monsters.find(m)), lost);
+      },
+      [NEWS.DOWN]: (id) => {
+        const p = who(id);
+        if (p) p.alive = false;
+        this.showMates();
+        if (!mine(id)) this.hud.killfeed(`${p?.name} caiu`);
+        else this.drop();
+      },
+      [NEWS.UP]: (id, hp) => {
+        const p = who(id);
+        if (p) Object.assign(p, { alive: true, hp });
+        this.showMates();
+        if (!mine(id)) {
+          this.hud.killfeed(`${p?.name} voltou`);
+          return;
+        }
+        this.hp = hp;
+        this.rise();
+      },
+      [NEWS.LOOT]: (x, z) => {
+        this.fell = { ...this.monsters.here(x / 100, z / 100), y: 0.6 };
+        this.spoils(this.now);
+      },
+    };
+  }
+
+  /** The portal, where this phone said it goes. */
+  openGate(wave) {
+    this.wave = wave;
+    this.hud.setWave(wave);
+    this.stock(weaponAt(wave + 1));
+    if (this.gate) this.portals.close(this.gate);
+    this.gate = this.portals.open(this.squad.bearing, CONFIG.squad.gateM);
+  }
+
+  /** Down, with somebody else still up: they can have you back on your feet. */
+  drop() {
+    this.hp = 0;
+    this.alive = false;
+    this.input.setAiming(false);
+    this.sfx.play('die');
+    navigator.vibrate?.([60, 50, 120]);
+    this.hud.drop(this.mates().filter((p) => p.alive).map((p) => p.name));
+  }
+
+  /** Whoever else is in it. */
+  mates() {
+    return this.net.rivals();
+  }
+
+  showMates() {
+    if (this.squad) this.hud.setMates(this.mates());
   }
 
   /** Have a gun ready to be handed over, long before it is. */
@@ -1361,17 +1509,17 @@ class Game {
    */
   spoils(now) {
     this.horde = null;
-    const next = weaponAt(this.wave + 1);
-    const better = next !== weaponAt(this.wave);
-    this.nextWaveAt = now + (better ? NEW_GUN_MS : REST_MS);
+    const { gun: next, better, restMs } = spoilsOf(this.wave);
+    this.nextWaveAt = now + restMs;
     const hurt = this.hp < P.maxHp;
-    if (hurt) this.loot.drop(MEDIKIT, this.fell, better ? -ASIDE_M : 0, () => this.heal());
+    if (hurt && this.alive) this.loot.drop(MEDIKIT, this.fell, better ? -ASIDE_M : 0, () => this.heal());
     if (better) this.loot.drop(lying(next), this.fell, hurt ? ASIDE_M : 0, () => { this.owed = next; });
   }
 
   heal() {
     if (!this.alive) return;
-    this.hp = Math.min(P.maxHp, this.hp + HEALS);
+    // Together it is the server that says how much you have.
+    if (!this.squad) this.hp = Math.min(P.maxHp, this.hp + HEALS);
     this.sfx.play('spawn');
     this.hud.healed();
   }
@@ -1405,27 +1553,26 @@ class Game {
     this.monsters.haste = this.horde.haste;
     this.stock(this.owed || weaponAt(this.wave + 1));
 
-    const half = Math.atan(Math.tan(this.world.fovRad / 2) * this.world.camera.aspect);
-    const stray = Math.max(0, half - 0.19) * 0.8;
+    const stray = Math.max(0, this.halfSeen - 0.19) * 0.8;
     const bearing = -this.look.yaw + (Math.random() * 2 - 1) * stray;
     if (this.gate) this.portals.close(this.gate);
     this.gate = this.portals.open(bearing, between(GATE_M));
 
-    this.fanOut = { bearing, first: Math.random(), n: 0 };
+    this.fanOut = { bearing, aside: fan() };
     this.nextOut = now;
     this.shutAt = Infinity;
     this.callPack(now);
   }
 
+  /** How far to each side of the middle there is something to see, in radians. */
+  get halfSeen() {
+    return Math.atan(Math.tan(this.world.fovRad / 2) * this.world.camera.aspect);
+  }
+
   /** The next pack is on its way out. */
   callPack(now) {
     const { horde, fanOut } = this;
-    // A place in the fan for each. By the golden section, so that however many
-    // there are, and whichever of them are still up, they are not all to one
-    // side.
-    this.queue.push(...horde.packs.shift().map((kind) => ({
-      kind, bearing: fanOut.bearing + (((fanOut.first + fanOut.n++ * 0.618034) % 1) - 0.5) * 2 * FAN,
-    })));
+    this.queue.push(...horde.packs.shift().map((kind) => ({ kind, bearing: fanOut.bearing + fanOut.aside() })));
     this.packAt = now + horde.patienceMs;
   }
 
@@ -1434,16 +1581,18 @@ class Game {
     // phone, so the origin of the world is where they are.
     this.portals.update(dt);
     this.monsters.update(dt, { x: 0, z: 0 });
-    if (!this.alive) return;
+    if (!this.alive && !this.squad) return;
     this.loot.update(dt);
     // With no signal it may never come, and then what you have is what you have.
     if (this.owed && this.weapon.has(this.owed)) this.trade(this.owed);
+    // Who comes, and when, is the server's.
+    if (this.squad) return;
 
     const { gate, queue, horde } = this;
     if (horde?.packs.length && !queue.length
       && (this.monsters.aliveCount <= horde.left || now >= this.packAt)) this.callPack(now);
     if (gate && queue.length && now >= this.nextOut && this.portals.ready(gate)) {
-      const next = this.nextUp();
+      const next = nextOut(queue, this.monsters.live);
       if (next) {
         this.monsters.emerge(next.kind, gate, next.bearing);
         this.nextOut = now + horde.outMs * between(UNEVEN);
@@ -1459,16 +1608,6 @@ class Game {
     else if (now >= this.nextWaveAt && !this.loot.live.length && !this.trading) this.openWave(now);
   }
 
-  /** Out of the portal next, or nobody, while there is a roomful already. */
-  nextUp() {
-    const { queue, monsters } = this;
-    if (monsters.aliveCount >= MOST) return null;
-    const bites = ({ kind }) => !BESTIARY[kind].hold;
-    const full = monsters.live.filter((m) => m.state !== 'death' && bites(m)).length >= BITERS;
-    const i = full ? queue.findIndex((q) => !bites(q)) : 0;
-    return i < 0 ? null : queue.splice(i, 1)[0];
-  }
-
   /**
    * How to get out of the way, the first time there is something to get out of
    * the way of. Nobody expects a game on a phone to know that they moved. Not
@@ -1479,6 +1618,12 @@ class Game {
     if (this.dodged || this.warned || !this.steps.works) return;
     this.warned = true;
     this.hud.hint('Desvie: dê um passo para o lado', 3600);
+  }
+
+  /** Which way something is from where you are facing. Its own angle is in the
+   *  room, and the mark wants it relative to you. */
+  wayTo(from) {
+    return from ? shortestAngle(-this.look.yaw, Math.atan2(from.x, -from.z)) : undefined;
   }
 
   /** What being hit looks, sounds and feels like, whoever did it. */
@@ -1493,10 +1638,8 @@ class Game {
   takeHit(dmg, from) {
     if (!this.alive) return;
     this.hp = Math.max(0, this.hp - dmg);
-    // Which way it came from. The monster's bearing is its angle in the
-    // world; the mark wants it relative to where you are facing.
-    this.stung(from ? shortestAngle(-this.look.yaw, Math.atan2(from.x, -from.z)) : undefined, dmg);
-    if (this.hp > 0) return;
+    this.stung(this.wayTo(from), dmg);
+    if (this.hp > 0 || this.squad) return;
     this.alive = false;
     this.input.setAiming(false);
     this.sfx.play('die');
@@ -1796,15 +1939,20 @@ class Game {
 
   /** One frame of recording somebody: where it points, and how far it has got. */
   watchFrame(nowMs, dt) {
-    const { scan, each } = this.looking;
+    const { scan, place, each } = this.looking;
     this.turn(dt);
     this.rouse(nowMs, true);
     // From the pause there is one in hand. It comes back with the match.
     if (this.weapon.mode !== 'down') this.weapon.lower(nowMs);
     this.updateAds(dt);
+    if (place) {
+      if (!place.set) this.portals.move(place.gate, -this.look.yaw);
+      this.portals.update(dt);
+      this.world.render(nowMs);
+    }
     this.crosshair.locked = !!scan && !!this.pointed();
     this.weapon.update(nowMs);
-    if (scan) this.crosshair.draw(this.weapon.ctx, {
+    if (scan || (place && !place.set)) this.crosshair.draw(this.weapon.ctx, {
       now: nowMs, u: this.dot, cone: 0, ready: true, loading: 1, mid: this.weapon.mid, record: scan ? scan.done : null,
     });
     this.weapon.show();
@@ -1926,6 +2074,8 @@ class Game {
         this.mind();
         this.net.sendHeading(this.look.heading, -this.prevPitch * DEG);
         this.hud.setScore(this.net.players, this.net.id);
+      } else if (this.squad) {
+        this.net.sendLook((-this.look.yaw - this.monsters.turned) * DEG, this.halfSeen * DEG);
       }
     }
 
@@ -1947,7 +2097,7 @@ class Game {
       const calm = Math.hypot(this.turnYaw, this.turnPitch) < CALM_TURN && !this.monsters.coming;
       this.world.render(nowMs, calm || this.hot);
     }
-    if (!this.alive && this.mode === 'pve' && nowMs >= this.overAt) this.on.over(this.stop());
+    if (!this.alive && this.mode === 'pve' && !this.squad && nowMs >= this.overAt) this.on.over(this.stop());
   }
 
   /** Is this phone keeping up? Asked twice a second. */
@@ -1960,10 +2110,11 @@ class Game {
     // Once is enough: it does not cool down in the middle of a match.
     this.late = this.fps < HOT_FPS ? this.late + 1 : 0;
     if (this.late >= HOT_COUNTS) this.hot = true;
-    const duel = this.mode === 'pvp';
+    const duel = this.mode === 'pvp' && this.net.kind === 'duel';
+    const wired = duel || !!this.squad;
     this.hud.setLink({
-      online: !duel || this.net.online,
-      ping: duel ? this.net.rtt : 0,
+      online: !wired || this.net.online,
+      ping: wired ? this.net.rtt : 0,
       fps: this.fps,
       scan: duel ? (this.tracker.running ? this.tracker.pace : -1) : null,
     });

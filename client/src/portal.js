@@ -135,8 +135,9 @@ export class Portals {
    *
    * @param {number} bearing radians, clockwise, like everything that arrives
    * @param {number} dist    metres
+   * @param {boolean} [quiet] nothing is coming out of it yet
    */
-  open(bearing, dist) {
+  open(bearing, dist, quiet = false) {
     const cells = [RX / UNIT_M, RY / UNIT_M];
     const material = new ShaderMaterial({
       uniforms: { ...this.inks, time: { value: 0 }, open: { value: 0 }, radius: { value: cells } },
@@ -157,8 +158,17 @@ export class Portals {
     this.world.scene.add(mesh);
     const gate = { mesh, bearing, dist, x: mesh.position.x, z: mesh.position.z, y: mesh.position.y, t: 0, open: 0, closing: 0 };
     this.gates.push(gate);
-    this.sfx?.play?.('portal', { channel: 'portal' });
+    if (!quiet) this.sfx?.play?.('portal', { channel: 'portal' });
     return gate;
+  }
+
+  /** Somewhere else with it, for as long as nobody has settled on a place. */
+  move(gate, bearing) {
+    const { mesh, dist } = gate;
+    gate.bearing = bearing;
+    gate.x = mesh.position.x = Math.sin(bearing) * dist;
+    gate.z = mesh.position.z = -Math.cos(bearing) * dist;
+    mesh.rotation.y = -bearing;
   }
 
   /** Is it wide enough yet for something to come through? */
@@ -189,6 +199,13 @@ export class Portals {
   drop(gate) {
     this.world.scene.remove(gate.mesh);
     gate.mesh.material.dispose();
+  }
+
+  /** Gone, with no more ado. */
+  remove(gate) {
+    if (!this.gates.includes(gate)) return;
+    this.drop(gate);
+    this.gates = this.gates.filter((g) => g !== gate);
   }
 
   clear() {

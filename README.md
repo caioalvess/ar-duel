@@ -4,7 +4,7 @@ A sua sala vira o campo de batalha, pela câmera do celular. São dois modos:
 
 - **Duelo**, de 2 a 8 pessoas no mesmo lugar, andando com os próprios pés e
   atirando umas nas outras.
-- **Invasão**, sozinho, com hordas de monstros do DOOM saindo de um portal na sua
+- **Invasão**, sozinho ou em dupla, com hordas de monstros do DOOM saindo de um portal na sua
   parede. Começa de pistola, e as armas melhores vêm conforme você avança.
 
 Sem login, sem instalar, e sem nada para imprimir, vestir ou configurar.
@@ -17,8 +17,8 @@ npm run dev
 ```
 
 O terminal mostra um QR code e um link HTTPS. A tela de início já é o jogo: você
-escolhe o modo atirando nele. No duelo aparece um código na tela; os outros
-apontam a câmera para ele e caem na mesma sala.
+escolhe o modo atirando nele. No duelo, e na invasão em dupla, aparece um código na
+tela; os outros apontam a câmera para ele e caem na mesma sala.
 
 O link precisa ser HTTPS: navegador de celular não libera câmera nem sensores
 em HTTP. É para isso que serve o túnel. Pelo Wi-Fi, o certificado é o do
@@ -389,7 +389,8 @@ Quando chega embaixo, **a tela inteira é o botão**: tocou, voltou, ali mesmo, 
 2 s de proteção. Quem não toca não volta, e o servidor recusa toque adiantado. O
 tempo é `player.respawnMs` em `shared/config.js`, hoje 5 s.
 
-Na invasão quem cai acabou, e a tela mostra até que onda chegou.
+Na invasão, sozinho, quem cai acabou, e a tela mostra até que onda chegou. Em dupla
+quem cai volta com 50 de vida se o outro limpar a onda.
 
 Acerto confirmado dá o marcador de mira e **sangue**, que agora é o do DOOM e
 não mais o meu.
@@ -462,8 +463,16 @@ recarrega, Shift mira.
 ## Arquitetura
 
 ```
-shared/      config, protocolo e as contas da explosão, usados pelos dois lados sem duplicar número
-server/      HTTP estático + WebSocket na mesma porta; vida, munição e placar
+shared/      config, protocolo e contas, usados pelos dois lados sem duplicar número
+  bestiary.js          os monstros como dado: vida, passo, ataque, e o que cada um joga
+  brains.js            o que cada monstro faz, sem desenhar nada
+  flight.js            a conta de quem se joga em cima de você, e de quem é empurrado
+  hordes.js            quem vem em cada onda, e com que arma você recebe
+server/      HTTP estático + WebSocket na mesma porta
+  hall.js              o que toda sala tem: lugares, nomes, quem caiu da rede
+  room.js              o duelo: vida, munição e placar
+  squad.js             a invasão em dupla: marcar o portal, ondas, quem cai e quem volta
+  den.js               os monstros dela
 client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   detector.worker.js   detecção de pessoa, fora do thread de render
   people.js            recorta o quadro e conversa com o worker
@@ -484,6 +493,8 @@ client/      ESM nativo, sem bundler — salvou, recarregou, pronto
   ink.js               as cores da interface, e como cada figura é vestida
   room.js              a sala ao entardecer que fica atrás dos menus
   portal.js            por onde os monstros entram
+  monsters.js          os monstros na tela
+  puppets.js           os mesmos, quando quem manda neles é o servidor
   curtain.js           o seu sangue, e a contagem para voltar
 tools/       dev.mjs sobe servidor + túnel + QR
              check-arsenal.mjs confere arma, servidor, sprite e som
@@ -493,7 +504,7 @@ tools/       dev.mjs sobe servidor + túnel + QR
 havia alguém na mira e em que parte; o servidor confere cadência, munição,
 alvo vivo e invulnerabilidade de respawn antes de tirar vida de alguém.
 
-**Sem posições na rede.** Não há snapshot de posição, interpolação nem
+**Sem posições na rede, no duelo.** Não há snapshot de posição, interpolação nem
 compensação de lag — a câmera já sabe onde todo mundo está. O que trafega é
 vida, munição, placar e os acertos.
 
@@ -613,6 +624,12 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_previa.js` | o tiro de experiência na tela de escolha, quadro a quadro |
 | `_mira_hordas.js novato`, `medio` ou `bom` | dezenas de invasões inteiras jogadas em segundos por alguém inventado: até que onda chega, quanto dura e quanta vida custa cada uma |
 | `_mira_saque.js` | as 13 primeiras ondas: o kit médico, a troca de arma, a tela de fim e o recomeço |
+| `_mira_dupla.js` | dois navegadores jogando a invasão juntos, do convite ao fim |
+| `_mira_dupla_srv.mjs` | as regras da dupla no servidor: terceira pessoa, volta, pausa, desistência, lixo na linha |
+| `_mira_dupla_rede.js 60 40` | a dupla num Wi-Fi ruim: tranco, soco, desvio, linha que cai |
+| `_mira_dupla_armas.js` | se a arma sobe nos dois juntos, e o kit |
+| `_mira_dupla_telas.js` e `_mira_party.js` | as telas da dupla e a de escolher, em todos os tamanhos, com o nome mais largo que existe |
+| `_mira_dupla_sim.mjs medio,medio` | dezenas de invasões em dupla em segundos, para acertar a dificuldade |
 | `_mira_empurra.js` e `_mira_soco_tela.js` | o soco na invasão com dedos de verdade, e a tecla dele em todas as telas, nas duas mãos e sem giroscópio |
 | `_mira_soco_duelo.js` e `_mira_soco_srv.mjs` | o soco no duelo: na tela, e as regras direto no código do servidor |
 | `_mira_pve_area.js` e `_mira_oito.js` | foguete e BFG nos monstros, e as oito armas com o botão de verdade |
@@ -647,9 +664,10 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `shared/config.js`, `call` | quantas olhadas fazem uma gravação, a contagem e o quanto é parecido demais |
 | `shared/config.js`, `who` | quanto pesa cada sinal de que a pessoa na mira está jogando |
 | `shared/config.js` → `weapons` | os tics, o pente e o chumbo de cada arma, direto do `info.c` |
-| `client/src/hordes.js` | quem vem em cada onda, em que levas, e em que onda chega cada arma |
-| `client/src/monsters.js` | de onde cada monstro ataca (`hold`), quantos tiros por rajada (`shots`) e o descanso entre elas (`again`) |
-| `client/src/shots.js` | velocidade, pontaria e dano do que eles jogam (`KINDS`) |
+| `shared/hordes.js` | quem vem em cada onda, em que levas, em que onda chega cada arma, e quanto a mais vem em dupla (`EACH_MORE`) |
+| `shared/config.js`, `squad` | quantos cabem na invasão junto, a que distância do portal e a que ângulo um do outro, e com quanta vida se volta |
+| `shared/bestiary.js` | de onde cada monstro ataca (`hold`), quantos tiros por rajada (`shots`) e o descanso entre elas (`again`) |
+| `shared/bestiary.js`, `KINDS` | velocidade, pontaria e dano do que eles jogam |
 | `client/src/steps.js` | quanto vale o seu passo |
 | `client/src/arsenal.js` | `DOOM_WEAPONS`: quadros, tics, clarões, sons, recarga e o eixo do cano. Depois de mexer, `npm run check` |
 | `client/src/view.js` | o pedaço da página que está à mostra, a única medida de tela do jogo, e a altura da mira deitado (`EYE_WIDE`) |
@@ -1300,8 +1318,8 @@ parece quebrado.
 ## Invasão: o DOOM entrando na sua sala
 
 Dois modos agora. **Duelo** é o de sempre, dois celulares e uma pessoa de
-verdade. **Invasão** é um jogador só, e os monstros do DOOM vêm andando até
-você pela sala onde você está.
+verdade. **Invasão** é você, ou você e mais alguém, contra os monstros do DOOM, que
+vêm andando pela sala onde você está.
 
 ### O chão não é detecção de imagem, e é melhor assim
 
@@ -1415,7 +1433,7 @@ agora é de 4,2 a 6,5 m, que é escala de sala.
 
 ### As hordas
 
-`client/src/hordes.js` tem as duas tabelas que fazem a dificuldade, e são uma conta só:
+`shared/hordes.js` tem as duas tabelas que fazem a dificuldade, e são uma conta só:
 quem vem em cada onda e com que arma você recebe.
 
 - **Ondas ímpares dão arma nova** (`LADDER`): espingarda na 3, metralhadora na 5,
@@ -1435,6 +1453,34 @@ quem vem em cada onda e com que arma você recebe.
 Simulado com `_mira_hordas.js`, 60 partidas de cada: quem está começando cai entre a 6 e
 a 8, quem joga razoável na 12 ou 13, quem joga bem na 14 ou 15. Cada onda dura de 10 a 30
 segundos. Sem usar o soco, quem joga razoável para na 7 e quem joga bem na 8.
+
+### Em dupla
+
+Os dois apontam o celular para o mesmo ponto da parede e tocam em `Portal aqui`. É só
+isso que é preciso combinar.
+
+- **Ninguém mede onde ninguém está.** Celular nenhum sabe em que canto da sala está, e
+  as bússolas de dois iPhones discordam em mais do que o ângulo entre duas pessoas lado a
+  lado. Então a tela diz de que lado ficar (`Fique à esquerda de Bia`) e passa a valer: 6 m
+  do portal, 24 graus entre um e outro (`squad`, no `config.js`). Cada celular gira a sala
+  até o portal cair onde ele foi marcado.
+- **Os monstros são um conjunto só, e moram no servidor** (`den.js`), com o mesmo código
+  que joga sozinho no celular (`brains.js`). Tiro de um vale para os dois, e cada um vê os
+  bichos do seu lado. Cada bicho escolhe quem tem menos gente atrás, e só esse leva.
+- **O celular é acreditado** no que acertou e no que o acertou. Estão do mesmo lado, não há
+  a quem enganar, e assim desviar com um passo continua sendo decidido por quem deu o passo.
+- **O que se vê é de 110 ms atrás**, que é o que esconde o Wi-Fi. Quando ele piora, o atraso
+  cresce sozinho até 260 ms e depois volta (`LATE_MS`, em `puppets.js`). Tiro, soco e morte
+  aparecem na hora, sem esperar a resposta.
+- **Quem cai assiste**, e volta com 50 de vida quando o outro limpa a onda. Caíram os dois,
+  acabou. A pausa para os dois e qualquer um dos dois continua.
+- **Quem perde a linha** tem dois minutos para voltar ao mesmo lugar, com a mesma vida. O
+  outro segue sozinho enquanto isso.
+- Vem 90% a mais de cada bicho (`EACH_MORE`). Simulado com `_mira_dupla_sim.mjs`: dois que
+  jogam razoável param na 15, contra 13 sozinho; dois que jogam bem, na 18, contra 15.
+
+**Mais de duas pessoas** é `squad.maxPlayers`. O servidor, as hordas e os lados já fazem a
+conta para qualquer número; o que falta é jogar com três e acertar o ângulo e a dificuldade.
 
 ### Eles vêm pela frente
 

@@ -68,6 +68,8 @@ export class Hud {
       shotsLeft: el('shots-left'),
       wave: el('wave'),
       waveN: el('wave-n'),
+      mates: el('mates'),
+      fallen: el('fallen'),
       score: el('score'),
       killfeed: el('killfeed'),
       link: el('link'),
@@ -98,6 +100,7 @@ export class Hud {
     this.el.damage.style.borderWidth = '0';
     this.el.wave.hidden = mode !== 'pve';
     this.el.score.hidden = mode !== 'pvp';
+    this.el.mates.replaceChildren();
     this.el.killfeed.replaceChildren();
     this.el.link.hidden = true;
     this.el.hint.hidden = true;
@@ -208,6 +211,25 @@ export class Hud {
     this.el.score.replaceChildren(...rows.map(([i, p]) => scoreRow(i + 1, p.name, p.kills, p.id === meId)));
   }
 
+  /** Who is in it with you, and how much life each of them has. */
+  setMates(list) {
+    const marks = (p) => (p.alive ? Math.ceil((Math.max(0, p.hp) * LIFE_MARKS) / CONFIG.player.maxHp) : 0);
+    if (!this._new('mates', list.map((p) => `${p.id}:${p.name}:${marks(p)}:${p.alive}`).join('|'))) return;
+    this.el.mates.replaceChildren(...list.map((p) => {
+      const li = document.createElement('li');
+      li.className = 'plate';
+      const name = document.createElement('span');
+      name.textContent = p.name;
+      const life = document.createElement('i');
+      life.style.setProperty('--lit', marks(p));
+      life.setAttribute('role', 'img');
+      life.setAttribute('aria-label', p.alive ? `${p.hp} de vida` : 'no chão');
+      li.classList.toggle('low', p.hp < LOW_LIFE);
+      li.append(name, life);
+      return li;
+    }));
+  }
+
   // ---------------------------------------------------------------- events
 
   /**
@@ -269,6 +291,18 @@ export class Hud {
     document.body.classList.add('down');
   }
 
+  /** On the floor, and somebody can still do something about it.
+   *  @param {string[]} by who is left */
+  drop(by) {
+    const [who] = by;
+    const how = by.length === 1 ? `Você volta se ${who} limpar a onda` : 'Você volta quando a onda acabar';
+    this.el.fallen.lastElementChild.textContent = by.length ? how : 'A onda venceu';
+    this.el.fallen.hidden = false;
+    this.damageCount = 0;
+    this.hint('');
+    document.body.classList.add('down');
+  }
+
   /** How long is left, in milliseconds. At zero the screen starts to answer. */
   countDown(ms) {
     const n = Math.ceil(ms / 1000);
@@ -288,6 +322,7 @@ export class Hud {
 
   stand() {
     this.el.down.hidden = true;
+    this.el.fallen.hidden = true;
     document.body.classList.remove('down');
     this.el.say.textContent = '';
   }

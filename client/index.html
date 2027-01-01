@@ -59,6 +59,8 @@
        is being played; and next to it, how much life there is. -->
   <p id="wave" class="plate" hidden>Onda <b id="wave-n">1</b></p>
   <ol id="score" class="plate" aria-label="Placar" hidden></ol>
+  <!-- Together: whoever is in it with you. -->
+  <ol id="mates" aria-label="Com você"></ol>
   <p id="life"><span class="unseen">Vida </span><b id="hp-text">100</b><i aria-hidden="true"></i></p>
 
   <div id="news">
@@ -95,6 +97,8 @@
     <b id="down-count" aria-hidden="true">5</b>
     <strong id="down-go" hidden>Toque para voltar</strong>
   </button>
+  <!-- Together you wait for the others to win it, and you can see them do it. -->
+  <p id="fallen" class="plate" role="status" hidden><b>Você caiu</b> <span></span></p>
   <p id="say" class="unseen" role="status"></p>
 
   <button id="btn-pause" class="key" type="button" aria-label="Pausar">
@@ -111,7 +115,7 @@
     <p class="plate" id="home-hint">Mire e atire</p>
     <button class="mark" id="go-invasion" type="button">
       <span class="art"><canvas id="home-portal" aria-hidden="true"></canvas><canvas id="home-imp" aria-hidden="true"></canvas></span>
-      <span class="tag"><b>Invasão</b> <span data-says>Só você e os monstros</span></span>
+      <span class="tag"><b>Invasão</b> <span>Monstros na sua sala</span></span>
     </button>
     <button class="mark" id="go-duel" type="button">
       <span class="art"><canvas id="home-crowd" aria-hidden="true"></canvas></span>
@@ -120,6 +124,22 @@
     <button class="key" id="home-full" type="button" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
       Jogue em tela cheia
+    </button>
+  </section>
+
+  <!-- And the invasion the same way: by who is in it. -->
+  <section id="party" class="screen" hidden>
+    <button class="key back" type="button" aria-label="Voltar" data-back>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+    </button>
+    <h2 class="name" tabindex="-1">Invasão</h2>
+    <button class="mark" id="go-solo" type="button">
+      <span class="art"><canvas id="party-solo" aria-hidden="true"></canvas></span>
+      <span class="tag"><b>Solo</b> <span data-says>Só você e os monstros</span></span>
+    </button>
+    <button class="mark" id="go-coop" type="button">
+      <span class="art"><canvas id="party-coop" aria-hidden="true"></canvas></span>
+      <span class="tag"><b>Cooperativo</b> <span>Dois no mesmo portal</span></span>
     </button>
   </section>
 
@@ -171,9 +191,11 @@
     <!-- Before anybody else is here there is a gun to play with, and this. -->
     <p id="call-early" class="plate" role="status"><span></span><i aria-hidden="true"></i></p>
     <button class="small" id="call-now" type="button" hidden>Começar já</button>
-    <p id="call-ask" class="plate" role="status">Aponte para <b></b></p>
+    <p id="call-ask" class="plate" role="status"><span>Aponte para</span> <b></b></p>
     <p id="call-hint" class="plate" role="status"></p>
     <button class="second" id="call-skip" type="button">Pular</button>
+    <button class="go" id="call-mark" type="button">Portal aqui</button>
+    <button class="second" id="call-move" type="button">Mudar de lugar</button>
     <b id="call-count" role="timer"></b>
     <div id="call-foot">
       <div id="call-list">

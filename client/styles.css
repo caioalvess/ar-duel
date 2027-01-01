@@ -272,6 +272,36 @@ body:is([data-screen="match"], [data-screen="call"], [data-screen="pause"]) #roo
 #score .me { background: var(--paper); color: var(--blue); }
 #score .alone { display: block; font-weight: 600; }
 
+/* Whoever is in it with you, under the wave: the name, and the same ten marks. */
+#mates { position: absolute; z-index: 2; left: var(--left); top: calc(var(--top) + 56px); display: grid; grid-template-columns: minmax(0, auto); justify-items: start; gap: 5px; }
+#mates li { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px 2px; max-width: 100%; font-weight: 500; font-size: 21px; line-height: 1; white-space: nowrap; }
+#mates span { overflow: hidden; text-overflow: ellipsis; }
+#mates i {
+  flex: none;
+  width: 52px;
+  height: 10px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--blue) 0 10%),
+    linear-gradient(90deg, var(--paper) calc(var(--lit, 10) * 10%), var(--deep) 0);
+}
+#mates .low i { background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--blue) 0 10%), linear-gradient(90deg, var(--hot) calc(var(--lit, 10) * 10%), var(--deep) 0); }
+
+/* Down, and watching: where the gun was, so that what is going on can be seen. */
+#fallen {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: calc(var(--bottom) + 18px);
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100% - var(--left) - var(--right));
+  padding: 10px 20px 14px;
+  font-weight: 500;
+  text-align: center;
+  text-wrap: balance;
+}
+#fallen b { display: block; font-weight: 900; font-size: 40px; line-height: .9; text-transform: uppercase; }
+
 /* How much life there is: a number, and ten marks for whoever only glances. */
 #life {
   position: absolute;
@@ -455,14 +485,14 @@ body.down :is(#killfeed, #hint, #tools, #btn-punch, #btn-fire) { visibility: hid
 }
 /* On the first screen the name of the game is up there: under it, or, upright,
    in the gap between the two marks. */
-body[data-screen="home"] #trouble { top: max(var(--top) + 80px, 15%); }
+body:is([data-screen="home"], [data-screen="party"]) #trouble { top: max(var(--top) + 80px, 15%); }
 @media (orientation: portrait) {
-  body[data-screen="home"] #trouble { top: 59%; translate: -50% -50%; }
+  body:is([data-screen="home"], [data-screen="party"]) #trouble { top: 59%; translate: -50% -50%; }
 }
 
 /* Home */
 
-h1 {
+h1, .name {
   position: absolute;
   z-index: 2;
   color: var(--hot);
@@ -654,7 +684,7 @@ h1 {
 #lobby-qr { display: grid; justify-items: center; gap: 6px; font-size: 20px; text-align: center; }
 #lobby-qr svg { display: block; width: 100%; fill: var(--blue); stroke: none; }
 #lobby-who { display: grid; align-content: start; gap: 8px; min-width: 0; }
-#lobby-who ol { display: grid; grid-auto-rows: 1fr; gap: 1px 14px; }
+#lobby-who ol { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; gap: 1px 14px; }
 
 #lobby-who li {
   display: flex;
@@ -675,6 +705,8 @@ h1 {
 /* The button says several things in turn, and none of them moves the form. */
 #lobby-you { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 8px; min-width: 0; }
 #lobby-you label { font-size: 22px; line-height: .8; }
+/* Nobody chooses a gun for an invasion. */
+#lobby[data-kind="squad"] .weapon { display: none; }
 
 input {
   width: 100%;
@@ -729,6 +761,9 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
 
 #call-skip { position: absolute; bottom: var(--bottom); width: auto; min-width: 150px; }
 
+/* Where the portal goes: one thing to press, under the thumb. */
+#call-mark, #call-move { position: absolute; left: 50%; bottom: var(--bottom); translate: -50% 0; width: min(300px, 78%); }
+
 #call-count {
   position: absolute;
   left: 50%;
@@ -754,9 +789,9 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
 #call-does { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 #call-does .go { grid-column: 1 / -1; }
 /* Over the camera, and not on a sheet: they bring their own line. */
-#call-does .second, #call-skip { position: relative; isolation: isolate; background: var(--blue); font-size: min(23px, 5.9vw); }
-#call-skip { position: absolute; }
-#call-does .second::before, #call-skip::before {
+#call-does .second, #call-skip, #call-move { position: relative; isolation: isolate; background: var(--blue); font-size: min(23px, 5.9vw); }
+#call-skip, #call-move { position: absolute; }
+#call-does .second::before, #call-skip::before, #call-move::before {
   content: '';
   position: absolute;
   inset: 3px;
@@ -764,7 +799,7 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
   background: var(--face, var(--paper));
   clip-path: var(--cut);
 }
-:is(#call-does .second, #call-skip):is(:active, :focus-visible) { --face: var(--deep); }
+:is(#call-does .second, #call-skip, #call-move):is(:active, :focus-visible) { --face: var(--deep); }
 #call-guest[hidden] + #call-again { grid-column: 1 / -1; }
 
 /* Waiting with the gun in hand. What it is waiting for is one small line next to
@@ -804,9 +839,13 @@ input:focus { outline: 4px solid var(--hot); outline-offset: 0; }
 }
 
 #call:not([data-stage="early"]) :is(#call-early, #call-now),
-#call:not([data-stage="ask"]) :is(#call-ask, #call-hint, #call-skip),
+#call:not([data-stage="ask"], [data-stage="mark"], [data-stage="marked"]) #call-ask,
+#call:not([data-stage="ask"], [data-stage="mark"]) #call-hint,
+#call:not([data-stage="ask"]) #call-skip,
+#call:not([data-stage="mark"]) #call-mark,
+#call:not([data-stage="marked"]) #call-move,
 #call:not([data-stage="count"]) #call-count,
-#call:is([data-stage="ask"], [data-stage="early"]) #call-foot,
+#call:is([data-stage="ask"], [data-stage="early"], [data-stage="mark"], [data-stage="marked"]) #call-foot,
 #call[data-stage="count"] #call-list { display: none; }
 
 /* Pause, and how it went */
@@ -850,8 +889,12 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   #home-full { position: absolute; z-index: 2; right: var(--right); top: calc(var(--top) + 46px); }
   .mark { bottom: var(--bottom); width: clamp(220px, 26vw, 330px); }
   .mark .art { height: min(calc(var(--page-h) * .44), 300px); }
-  #go-invasion { left: 22%; }
-  #go-duel { left: 78%; }
+  :is(#go-invasion, #go-solo) { left: 22%; }
+  :is(#go-duel, #go-coop) { left: 78%; }
+  .name { left: 50%; top: calc(var(--top) + 13px); translate: -50% 0; font-size: min(calc(var(--page-h) * .22), 9vw, 120px); }
+  #party .mark { width: clamp(236px, 28vw, 350px); }
+  #party .mark .art { height: min(calc(var(--page-h) * .6), 400px); }
+  #party .tag { margin-top: -4px; }
 
   .paper { --draw: min(calc(var(--page-h) * .33), 140px); width: min(100%, 740px); padding: 12px 18px 16px; }
   #full ol { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 14px; }
@@ -884,6 +927,8 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   #killfeed { max-width: calc(50% - var(--right) - 60px - 66px); }
   #news:has(#hint:not([hidden])) #killfeed .plate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   #news:has(#hint:not([hidden])) #killfeed :nth-child(n + 2) { display: none; }
+  /* And no further than where what there is to say begins. */
+  #mates { max-width: calc(50% - var(--left) - 176px); }
   /* Under it, and not beside the gun: the widest of them is as wide as the
      space down there. */
   #hint { left: 50%; top: calc(var(--top) + 38px); translate: -50% 0; width: max-content; max-width: 340px; }
@@ -893,6 +938,8 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
 
   #call-ask { left: 50%; top: var(--top); translate: -50% 0; font-size: 28px; white-space: nowrap; }
   #call-skip { right: var(--right); }
+  /* The way they face is what is in the middle, and it is not to be covered. */
+  #call-mark, #call-move { left: auto; right: var(--right); translate: none; width: min(214px, 27vw); }
   #call-foot { left: calc(var(--left) + 64px); right: calc(var(--right) + 8px); max-width: 760px; margin: 0 auto; }
   #call[data-stage="wait"] #call-foot { grid-template-columns: minmax(0, 1fr) 236px; align-items: end; gap: 26px; }
   #call[data-stage="wait"] #call-foot:not(:has(#call-does button:not([hidden]))) { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
@@ -1008,6 +1055,15 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   /* These stand in front of their name, so the words keep clear of a boot. */
   #go-duel .tag { margin-right: calc(var(--art) * -.1); padding-right: calc(var(--art) * .1 + 4px); }
 
+  /* One over the other here too, and each over its name: what is in the
+     picture is the whole difference between them, so it gets the room. */
+  #party { display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; padding: calc(var(--top) + 66px) var(--right) var(--bottom) var(--left); }
+  .name { left: 50%; top: calc(var(--top) + 13px); translate: calc(-50% + 22px) 0; font-size: min(16.5vw, 96px); }
+  #party .mark { max-width: 470px; }
+  #party .mark .art { height: calc((var(--page-h) - var(--top) - var(--bottom) - 66px) * .5 - 74px); }
+  #party .tag { justify-self: center; width: min(76%, 330px); margin: -8px 0 0; padding: 8px 4px 10px; font-size: 21px; }
+  #party .tag b { font-size: min(48px, 12.4vw); }
+
   .paper { width: min(100%, 440px); }
   #full li { display: grid; grid-template-columns: 42% minmax(0, 1fr); align-items: center; gap: 14px; }
 
@@ -1031,7 +1087,7 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   }
 
   #call-ask { left: calc(var(--left) + 60px); right: var(--right); top: var(--top); padding-block: 9px 12px; }
-  #call-ask b { display: block; font-size: min(46px, 11.4vw); line-height: .9; }
+  #call-ask b { display: block; overflow: hidden; font-size: min(46px, 11.4vw); line-height: .9; text-overflow: ellipsis; }
   #call-skip { left: 50%; translate: -50% 0; }
   #call-foot { left: var(--left); right: var(--right); max-width: 520px; margin: 0 auto; }
   #call-list { margin-right: 8px; }
@@ -1080,6 +1136,8 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   #lobby-who { gap: 5px; }
   #lobby-you { gap: 6px; }
   .go { height: 54px; }
+  /* What it says and who did how much of it come first. */
+  #end:has(#end-score:not([hidden])) #end-number { font-size: calc(var(--page-h) * .22); }
   /* There is no room over the crosshair for more than one thing to read. */
   #killfeed :nth-child(n + 2), #news:has(#hint:not([hidden])) #killfeed { display: none; }
 }
@@ -1109,6 +1167,8 @@ body[data-screen="call"]:has(#call[data-stage="early"]) #link { visibility: hidd
   .sheet { top: calc(var(--top) + 56px); max-height: calc(var(--page-h) - var(--top) - 66px); overflow-y: auto; }
   #lobby-qr { grid-template-columns: 76px 1fr; font-size: 22px; }
   #lobby-who .free { display: none; }
+  /* The title says it too. */
+  #end:has(#end-score:not([hidden])) #end-number { display: none; }
   #pause { padding-block: 8px; }
   #pause h2 { font-size: 30px; }
   #pause .says p { font-size: 21px; line-height: 1; }

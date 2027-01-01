@@ -110,18 +110,25 @@ letras nele, e nenhuma frase mexe no formulário em volta.
 
 | | Invasão | Duelo |
 | --- | --- | --- |
-| antes | nada: atirou no modo, entrou, de pistola | sala com o código QR, quem está dentro, nome e arma |
-| logo antes de começar | nada | sozinho, a arma na mão e `Esperando alguém`; depois quem é quem: `Aponte para Pai`, e a contagem |
-| no alto, à esquerda | `Onda 3` | os três primeiros, e você sempre |
+| antes | `Solo` ou `Cooperativo`. Solo entra, de pistola; cooperativo é a sala do duelo, sem escolher arma | sala com o código QR, quem está dentro, nome e arma |
+| logo antes de começar | solo, nada; em dupla, `Fique à esquerda de Bia` e `Portal aqui`, e a contagem | sozinho, a arma na mão e `Esperando alguém`; depois quem é quem: `Aponte para Pai`, e a contagem |
+| no alto, à esquerda | `Onda 3`, e embaixo o nome e a vida de quem está com você | os três primeiros, e você sempre |
 | no alto, no meio | vida: o número e dez marcas | igual |
 | na tecla de recarregar | tiros que restam | igual |
 | embaixo, do outro lado | o soco, laranja com alguém ao alcance | igual |
 | no centro | a mira, e mais nada; arma nova, o nome dela em cima por 2 s | igual, sem arma nova |
-| quando cai | fim: até que onda chegou | o sangue desce com os segundos que faltam e quem derrubou; acabou, toca na tela e volta |
-| fim | número da onda | sua posição e a lista de todos |
+| quando cai | solo, fim: até que onda chegou; em dupla, uma placa: `Você volta se Bia limpar a onda` | o sangue desce com os segundos que faltam e quem derrubou; acabou, toca na tela e volta |
+| fim | número da onda, e em dupla quantos cada um derrubou | sua posição e a lista de todos |
 
 São de 2 a 8 pessoas no duelo. Toda tela dele é desenhada com oito nomes antes de
 ser aprovada com dois.
+
+**Solo ou Cooperativo** é a tela de início outra vez, com os mesmos dois alvos no mesmo
+lugar: um soldado de costas para o portal, ou dois. Quem já sabe atirar no modo já sabe usar.
+
+**Marcar o portal** é uma frase em cima, a mira no meio e um botão. O portal já aparece
+onde a mira está, então o que se confirma é o que se vê. Deitado, o botão fica à direita,
+onde os outros já ficam, para não cobrir a dica.
 
 **Quem espera, espera brincando.** Enquanto não há para quem apontar, a arma está na
 mão e tudo nela funciona, sem valer nada. O que falta é uma linha pequena ao lado da

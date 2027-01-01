@@ -34,15 +34,9 @@ export const TRAVEL_TICS = (WEAPON_BOTTOM - WEAPON_TOP) / 6;
  */
 export const PIXEL_ASPECT = 1.2;
 
-/**
- * One of DOOM's map units, in metres.
- *
- * Fixed by height: its player is 56 units tall and a person is 1.7 m. The
- * original's proportions are squat, so height and width cannot both be
- * honoured, and in a real room next to real furniture it is height that
- * gives a thing away.
- */
-export const UNIT_M = 1.7 / 56;
+// As a path and not from the root of the page, because tools/check-arsenal.mjs
+// reads this file too, and there the root is the disk's.
+export { UNIT_M } from '../../shared/bestiary.js';
 
 /** One state: a frame held for some tics, plus what happens on entry. */
 const st = (frame, tics, on = {}) => ({ frame, tics, ...on });

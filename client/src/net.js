@@ -11,13 +11,18 @@ import { unpack } from './scan.js';
 const QUIET = 3;
 const GONE = 8;
 
+/** Where the key to a place in the room is kept, for each kind of room. */
+const KEYS = { duel: 'key', squad: 'squad-key' };
+
 export class Net {
   constructor() {
     this.ws = null;
     this.id = 0;
     this.connected = false;
+    /** Which kind of room: against each other, or together. */
+    this.kind = 'duel';
     /** What gets this phone its score back when the line drops. */
-    this.key = keptOpen('key');
+    this.key = '';
     /** Seconds since the server last said anything. */
     this.silence = 0;
     this.name = '';
@@ -41,6 +46,11 @@ export class Net {
       /** How the call is going, and what everybody looks like. */
       call: () => {},
       signs: () => {},
+      /** Together: where everybody has got to, what the monsters are up to, and
+       *  how it went. */
+      squad: () => {},
+      tick: () => {},
+      over: () => {},
       /** The line went down, or came back: true while there is one. */
       line: () => {},
     };
@@ -49,10 +59,12 @@ export class Net {
   // ---------------------------------------------------------------- socket
 
   /** Into the room. Nobody can shoot you there; see `enter`. */
-  connect() {
+  connect(kind = this.kind) {
     if (this.ws) return;
+    this.kind = kind;
+    this.key ||= keptOpen(KEYS[kind]);
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws${this.key && `?k=${this.key}`}`);
+    const ws = new WebSocket(`${proto}//${location.host}/ws?m=${kind}${this.key && `&k=${this.key}`}`);
     this.ws = ws;
     this._listen(ws);
 
@@ -84,7 +96,10 @@ export class Net {
       if (ws !== this.ws) return;
       // The same page is open twice. One of them has to be somebody new, or
       // they would go on throwing each other out.
-      if (e.code === REPLACED) this.key = '';
+      if (e.code === REPLACED) {
+        this.key = '';
+        keepOpen(KEYS[this.kind], '');
+      }
       this._lost();
     };
   }
@@ -130,6 +145,7 @@ export class Net {
     this.weapon = '';
     this.calling = false;
     this.id = 0;
+    this.key = '';
     this.players.clear();
     ws?.close();
   }
@@ -150,7 +166,7 @@ export class Net {
       case S2C.WELCOME:
         this.id = m.id;
         this.key = m.key || '';
-        keepOpen('key', this.key);
+        keepOpen(KEYS[this.kind], this.key);
         this.players.clear();
         for (const p of m.players) this.players.set(p.id, p);
         this.players.set(m.you.id, m.you);
@@ -191,6 +207,9 @@ export class Net {
       case S2C.AMMO: this.on.ammo(m); break;
       case S2C.NOHIT: this.on.nohit(m); break;
       case S2C.CALL: this.on.call(m); break;
+      case S2C.SQUAD: this.on.squad(m); break;
+      case S2C.TICK: this.on.tick(m); break;
+      case S2C.OVER: this.on.over(m); break;
 
       case S2C.SIGNS: {
         const read = (s) => ({ whole: unpack(s.whole), top: unpack(s.top), mark: s.top });
@@ -299,6 +318,33 @@ export class Net {
   /** Somebody within reach of a fist, once it is out there. */
   sendPunch(who, zone, dist) {
     this._send({ t: C2S.PUNCH, v: who, z: zone, d: Math.round(dist * 10) });
+  }
+
+  // ------------------------------------------------------------ together
+
+  /** The portal has its place. */
+  sendMark() {
+    this._send({ t: C2S.MARK });
+  }
+
+  /** @param {number} deg which way, in the room they share @param {number} half
+   *    how far to each side of that this phone sees */
+  sendLook(deg, half) {
+    this._send({ t: C2S.INPUT, h: Math.round(deg), v: Math.round(half) });
+  }
+
+  /** @param {[number, number][]} hits which monsters, and how much each */
+  sendClaim(hits, fist) {
+    this._send({ t: C2S.CLAIM, m: hits, ...(fist && { f: 1 }) });
+  }
+
+  /** @param {number} m the monster that threw itself, or 0 */
+  sendHurt(d, m) {
+    this._send({ t: C2S.HURT, d, m });
+  }
+
+  sendPause(on) {
+    this._send({ t: C2S.PAUSE, on });
   }
 
   sendReload() {

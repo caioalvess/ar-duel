@@ -7,13 +7,11 @@
 // are, and come to you.
 
 import { Mesh, PlaneGeometry, Sprite, Vector3 } from 'three';
+import { LOOT_S } from '/shared/hordes.js';
 import { UNIT_M } from './arsenal.js';
 import { UNIT_W, cutout, printTexture, shadowMaterial } from './cutouts.js';
 import { PRINT, picture, printed } from './ink.js';
 
-/** On the floor, and then on the way, in seconds. */
-const LIES_S = 0.75;
-const COMES_S = 0.42;
 /** Where they come to, from the eye: into the hands, at the foot of the screen. */
 const HANDS = [0, -0.75, -1.1];
 /** Never drawn as if nearer than this: a shotgun half a metre off is a wall. */
@@ -72,13 +70,13 @@ export class Loot {
   step(l, dt) {
     l.t += dt;
     const rest = (l.h / 2) * UNIT_M;
-    if (l.t < LIES_S) {
+    if (l.t < LOOT_S.lies) {
       l.vy -= GRAVITY * dt;
       l.at.y = Math.max(rest, l.at.y + l.vy * dt);
       l.shadow.position.set(l.at.x, 0.01, l.at.z);
     } else {
       l.shadow.visible = false;
-      const t = Math.min(1, (l.t - LIES_S) / COMES_S);
+      const t = Math.min(1, (l.t - LOOT_S.lies) / LOOT_S.comes);
       // From wherever it lies to wherever the phone is pointing by now.
       const cam = this.world.camera;
       l.to = (l.to || new Vector3()).set(...HANDS).applyQuaternion(cam.quaternion).add(cam.position);

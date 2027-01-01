@@ -30,6 +30,14 @@ export const C2S = {
   RELOAD: 'r',    // { t }
   RESPAWN: 'R',   // { t }  the screen was touched once the time was up
   PONG: 'p',      // { t, c (client stamp) }
+
+  // Against the monsters together. JOIN, CALL, ENTER, LEAVE, INPUT and PONG are
+  // the same there; in INPUT, `h` is a way in the squad's own room and `v` half
+  // of how wide the phone sees, both in degrees.
+  MARK: 'm',      // { t }  the portal has a place in this phone's room
+  CLAIM: 'h',     // { t, m: [[monster, damage], ...], f (it was a fist) }
+  HURT: 'o',      // { t, d (damage), m (the monster, if it was one that flew at you) }
+  PAUSE: 'z',     // { t, on }  for everybody
 };
 
 // `o` is for the two that do not stop at one: [[id, decimetres], ...], from where
@@ -49,11 +57,36 @@ export const S2C = {
   CALL: 'C',      // { t, stage, aim (whom to point at, or 0), alike ([id, id] or null), in (milliseconds) }
   SIGNS: 'G',     // { t, signs: { id: { whole, top } }, out: [{ whole, top }] }
   PING: 'P',      // { t, s (server stamp), rtt }
+
+  // WELCOME, PLAYER, LEFT and PING are the same against the monsters.
+  SQUAD: 'q',     // { t, stage, in (milliseconds), at: { h, x, z } (where you stand),
+                  //   paused (whoever did it, or 0), wave, rest (it is over), open (the portal is) }
+  TICK: 'T',      // { t, n (its own clock), m: [see `rowOf` in server/squad.js], e: [events] }
+  OVER: 'O',      // { t, wave, kills: { id: how many } }
+};
+
+/**
+ * What happens in a TICK, each as [which, ...what comes with it]. All of it goes
+ * in the one message, in the order it happened, so that nobody is told of a
+ * monster's death before the monster.
+ */
+export const NEWS = {
+  WAVE: 'wave',   // number: it begins, and the portal opens
+  SHUT: 'shut',   // the portal closes
+  SAY: 'say',     // sound, whose phone it is for
+  THROW: 'throw', // monster, whom at
+  RUSH: 'rush',   // monster, whom at
+  KILL: 'kill',   // monster, by whom
+  LIFE: 'life',   // player, what they have left, the monster that did it or 0
+  DOWN: 'down',   // player
+  UP: 'up',       // player, what they are back with
+  LOOT: 'loot',   // x, z: the wave is over, and that is where the last one fell
 };
 
 /** How far the call has got. */
 export const STAGE = {
   SIGN: 'sign',   // somebody has yet to be recorded
+  MARK: 'mark',   // or, against the monsters, to say where the portal goes
   WAIT: 'wait',   // somebody has yet to come, or to finish
   ALIKE: 'alike', // two of them are hard to tell apart
   COUNT: 'count', // it starts in `in` milliseconds

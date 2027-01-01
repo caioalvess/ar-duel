@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { blastAt, linesOn, sweepRoll } from '../shared/blast.js';
 import { CONFIG } from '../shared/config.js';
 import { C2S, S2C, FLAG, REPLACED, STAGE } from '../shared/protocol.js';
+import { Hall, nameFor } from './hall.js';
 
 const P = CONFIG.player;
 const GUNS = CONFIG.weapons;
@@ -87,11 +88,6 @@ const PUNCH_GRACE_MS = 200;
 /** Further than anything here flies, whatever a phone says. */
 const MOST_M = 20;
 
-/** For whoever goes in without typing one. The number is the seat they took. */
-const nameFor = (slot) => `Jogador ${slot + 1}`;
-
-let nextId = 1;
-
 /**
  * A match between people standing in the same real room.
  *
@@ -106,11 +102,9 @@ let nextId = 1;
  * living target, ammo in the magazine, fire rate respected — and to own health
  * and score.
  */
-export class Room {
+export class Room extends Hall {
   constructor(name = 'arena') {
-    this.name = name;
-    this.players = new Map();
-    this.bySlot = new Map();
+    super(name, P.maxPlayers);
     /** The scores of whoever lost the line in the middle of a match, by key. */
     this.away = new Map();
     /** What each of them looks like, by key, for as long as there is anybody
@@ -125,11 +119,6 @@ export class Room {
     this.pressed = false;
     this.startsAt = 0;
     this.timer = setInterval(() => this.step(), TICK_MS);
-    this.pingTimer = setInterval(() => this.sendPings(), 1000);
-  }
-
-  get size() {
-    return this.players.size;
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -138,7 +127,7 @@ export class Room {
   add(ws, key) {
     const back = this.takeBack(key);
     if (!this.size && Date.now() > this.emptyAt + P.keepMs) this.forgetLooks();
-    const id = nextId++;
+    const id = this.nextId();
     const slot = back && !this.bySlot.has(back.slot) ? back.slot : this.freeSlot();
     const p = {
       id,
@@ -195,12 +184,6 @@ export class Room {
   /** Is there a place here for whoever holds this key? */
   knows(key) {
     return this.holds(key) || (this.away.has(key) && this.size < P.maxPlayers);
-  }
-
-  /** The player with this key, if they are still here as far as we can tell. */
-  holds(key) {
-    for (const p of this.players.values()) if (p.key === key) return p;
-    return null;
   }
 
   /**
@@ -275,12 +258,6 @@ export class Room {
     return true;
   }
 
-  /** The lowest seat nobody is in. It only decides what you are called. */
-  freeSlot() {
-    for (let i = 0; i < P.maxPlayers; i++) if (!this.bySlot.has(i)) return i;
-    return 0;
-  }
-
   pub(p) {
     return {
       id: p.id,
@@ -300,11 +277,7 @@ export class Room {
   onMessage(p, msg) {
     switch (msg.t) {
       case C2S.JOIN: {
-        const name = String(msg.name || '').trim().slice(0, 14) || nameFor(p.slot);
-        if (name !== p.name) {
-          p.name = name;
-          this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
-        }
+        if (this.rename(p, msg.name)) this.broadcast({ t: S2C.PLAYER, player: this.pub(p) });
         break;
       }
       case C2S.ENTER:
@@ -348,11 +321,9 @@ export class Room {
       case C2S.RESPAWN:
         this.onRespawn(p);
         break;
-      case C2S.PONG: {
-        const rtt = Date.now() - (msg.c || 0);
-        if (rtt >= 0 && rtt < 2000) p.rtt = p.rtt * 0.7 + rtt * 0.3;
+      case C2S.PONG:
+        this.heardBack(p, msg.c);
         break;
-      }
     }
   }
 
@@ -770,27 +741,5 @@ export class Room {
       rows.push([p.id, p.hp, flags, p.kills, p.deaths, p.heading, p.tilt]);
     }
     if (rows.length) this.broadcast({ t: S2C.SNAPSHOT, now, p: rows });
-  }
-
-  sendPings() {
-    const now = Date.now();
-    for (const p of this.players.values()) {
-      this.send(p, { t: S2C.PING, s: now, rtt: Math.round(p.rtt) });
-    }
-  }
-
-  // ------------------------------------------------------------- transport
-
-  send(p, obj) {
-    if (!p.ws || p.ws.readyState !== 1) return;
-    p.ws.send(JSON.stringify(obj));
-  }
-
-  broadcast(obj, exceptId = 0) {
-    const data = JSON.stringify(obj);
-    for (const p of this.players.values()) {
-      if (p.id === exceptId || !p.ws || p.ws.readyState !== 1) continue;
-      p.ws.send(data);
-    }
   }
 }

@@ -429,6 +429,25 @@ export const CONFIG = {
     alike: 0.78,
     others: 6,                  // people about who are not playing
   },
+  // The invasion with somebody else: server/squad.js.
+  squad: {
+    maxPlayers: 2,
+    tickRate: 20,
+    /**
+     * Where each of them is taken to be: this far from the portal, all of them,
+     * and this many degrees round it from one to the next.
+     *
+     * Nobody measures it. No phone knows where in a room it is, and two of
+     * their compasses disagree by more than two people standing together do. So
+     * each is told which side to stand on, and it is so.
+     */
+    gateM: 6,
+    apartDeg: 24,
+    countMs: 3000,
+    enterMs: 8000,              // this long for all of them to be in, and then without
+    firstWaveMs: 1800,
+    backWith: 50,               // life, for whoever went down in the wave before
+  },
   net: {
     inputHz: 10,                // heartbeat, and which way the phone points
   },
