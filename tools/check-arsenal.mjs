@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { CONFIG } from '../shared/config.js';
 import {
-  DOOM_WEAPONS, FIST, LYING, TIC_MS, UNIT_M, cadenceTics, framesOf, landsAt, loadsItself, reloadPlan, soundsOf,
+  DOOM_WEAPONS, FIST, LYING, TIC_MS, UNIT_M, armGone, cadenceTics, framesOf, landsAt, loadsItself, reloadPlan, soundsOf,
 } from '../client/src/arsenal.js';
 
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'assets');
@@ -76,7 +76,7 @@ for (const key of Object.keys(CONFIG.weapons)) {
 const { punch } = CONFIG;
 expect(landsAt(FIST) === punch.landsAt, `fist: lands ${landsAt(FIST)} tics in, and is counted ${punch.landsAt} in`);
 expect(FIST.gun.home === punch.tics, `fist: the gun is back after ${FIST.gun.home} tics, the server allows another after ${punch.tics}`);
-expect(FIST.gun.down <= punch.landsAt && FIST.gun.up > punch.landsAt, 'fist: it lands with the gun in the way');
+expect(FIST.gun.up >= armGone(FIST), `fist: the arm is there until ${armGone(FIST)} tics in, and the gun is back from ${FIST.gun.up}`);
 for (const { frame } of FIST.states) drawn('fist', frame);
 heard('fist', FIST.sfx);
 

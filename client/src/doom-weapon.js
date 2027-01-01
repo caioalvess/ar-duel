@@ -149,8 +149,6 @@ const BOB_MAX = 7;            // DOOM units; the original goes to 16
  */
 const DIP = 0.5;
 const KNOCK_MS = 70;
-/** And how far for a punch, which needs the room. */
-const ASIDE = 0.86;
 
 const TRAVEL = WEAPON_BOTTOM - WEAPON_TOP;
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -670,10 +668,24 @@ export class DoomWeapon {
     return Math.max(0, this.dip * unit(share) - shove);
   }
 
+  /**
+   * How far down takes the picture it is showing off the screen, the line round
+   * it and all. By the picture, because the ones with a hand on the pump are
+   * twice as tall as the gun at rest; and with the sights up the edge of the
+   * screen may be further down the gun than it is at the hip.
+   */
+  get height() {
+    const name = this.frameNow();
+    const box = this.box(name);
+    if (!box) return 0;
+    const edge = this.sights.top + (this.canvas.height - this.sights.y) / (this.uy * this.sights.k);
+    return Math.max(this.pin, edge) - box.top + this.images.get(name).mine.pad + 1;
+  }
+
   /** Where the psprite is this frame: travel, sway and the sights. */
   place(dt, turn) {
     const drop = Math.max(this.dropAt(this.now - this.t0),
-      this.fist.drop(this.now) * ASIDE * (this.pin - this.restTop));
+      this.fist.drop(this.now) * this.height);
 
     const idle = this.mode === 'ready';
     const want = idle

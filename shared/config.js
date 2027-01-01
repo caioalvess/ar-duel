@@ -134,8 +134,8 @@ export const CONFIG = {
 
   /**
    * The fist, which is under whichever weapon is carried and has a key of its
-   * own. The gun goes down, the arm goes out, the gun comes back: `tics` is all
-   * of that, and `landsAt` how far into it the blow is.
+   * own. The gun goes down, the arm goes out, the gun comes back, one after the
+   * other: `tics` is all of that, and `landsAt` how far into it the blow is.
    *
    * A_Punch is `2 * (P_Random()%10 + 1)`, and against people that is all there
    * is to it. It reaches as far as the chainsaw does, for the same reasons.
@@ -146,8 +146,8 @@ export const CONFIG = {
    * hit. Nobody is thrown further from you than `outM`: there is a wall there.
    */
   punch: {
-    tics: 21,
-    landsAt: 6,
+    tics: 22,
+    landsAt: 7,
     damage: { unit: 2, steps: 10 },
     rangeM: 1.8,
     shove: { reachM: 2.7, acrossDeg: 170, farM: 3, outM: 5.4, ms: 560 },

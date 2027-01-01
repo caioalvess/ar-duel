@@ -220,8 +220,9 @@ as barras abertas), 844×390 e 390×844 (pelo ícone da tela de início), 390×6
   vêm de duas e três em rajada. Já cobriu tudo, por meio segundo.
 - **Arma nova se anuncia como na escolha**: o nome em laranja, grande, por dois segundos,
   acima da mira e nunca em cima dela. Ninguém toca em nada para receber.
-- O soco entra pela direita por cima da arma, e a arma fica à vista embaixo: dá para ver que
-  ela volta.
+- O soco entra pela direita com a tela vazia: a arma sai inteira antes, e só volta quando o
+  braço já saiu. Quase todas são seguradas com as duas mãos, e um punho do lado de qualquer
+  pedaço delas é uma terceira.
 - Quem atira fica longe, e o que ele atira se vê vindo. Monstro grande em cima da
   mira é só o demônio, que veio morder.
 - Nada é repintado para ficar igual. Peça nova que mora na tela da arma passa pelo

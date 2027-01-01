@@ -369,27 +369,32 @@ export const DOOM_DEFAULT = 'pistol';
  *           arm half way out, since there is nothing to see it be early by.
  *           Here what is hit leaves the ground, so it counts where the arm is
  *           straight, and what comes before that is cut to keep it soon.
- * `gun`     what the other hand does with the weapon: out of the way by `down`,
- *           on its way back from `up`, and there, able to fire, at `home`.
+ * `gun`     what the other hand does with the weapon: off the screen by `down`,
+ *           on its way back from `up`, and there, able to fire, at `home`. The
+ *           arm is only ever there in between. Most of these are held with both
+ *           hands, and a fist next to any of it is a third one.
  * `drift`   how far each frame is from the middle: see `drift` above.
  */
 export const FIST = {
   axis: 161,
   ready: 'pungd0',
   states: [
-    st('pungb0', 3),
-    st('pungc0', 3),
+    st('pungb0', 2),
+    st('pungc0', 2),
     st('pungd0', 6, { lands: true }),
-    st('pungc0', 3),
-    st('pungb0', 3),
+    st('pungc0', 2),
+    st('pungb0', 2),
   ],
-  gun: { down: 4, up: 13, home: 21 },
+  gun: { down: 3, up: 17, home: 22 },
   drift: { pungb0: 122, pungc0: 84, pungd0: 14 },
   sfx: 'dspunch',
 };
 
 /** Tics from the key to the blow. */
-export const landsAt = ({ states }) => sum(states.slice(0, states.findIndex((s) => s.lands)));
+export const landsAt = ({ states, gun }) => gun.down + sum(states.slice(0, states.findIndex((s) => s.lands)));
+
+/** And to the arm being gone again. */
+export const armGone = ({ states, gun }) => gun.down + sum(states);
 
 const sum = (states) => states.reduce((n, s) => n + s.tics, 0);
 

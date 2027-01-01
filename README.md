@@ -630,6 +630,7 @@ pessoa filmada na câmera de cada um e o leitor de verdade olhando para ela:
 | `_mira_dupla_armas.js` | se a arma sobe nos dois juntos, e o kit |
 | `_mira_dupla_telas.js` e `_mira_party.js` | as telas da dupla e a de escolher, em todos os tamanhos, com o nome mais largo que existe |
 | `_mira_dupla_sim.mjs medio,medio` | dezenas de invasões em dupla em segundos, para acertar a dificuldade |
+| `_mira_soco_maos.js` e `_mira_soco_filme.js` | se sobra arma na tela com o punho nela, nas oito, parada, atirando, carregando e na mira; e o soco quadro a quadro |
 | `_mira_empurra.js` e `_mira_soco_tela.js` | o soco na invasão com dedos de verdade, e a tecla dele em todas as telas, nas duas mãos e sem giroscópio |
 | `_mira_soco_duelo.js` e `_mira_soco_srv.mjs` | o soco no duelo: na tela, e as regras direto no código do servidor |
 | `_mira_pve_area.js` e `_mira_oito.js` | foguete e BFG nos monstros, e as oito armas com o botão de verdade |
@@ -717,8 +718,12 @@ O DOOM tem nove. A que falta é o soco, que aqui não é arma da lista: é uma t
 ### O soco
 
 `client/src/fist.js`, com a tabela em `FIST` (`arsenal.js`) e os números em
-`CONFIG.punch`. A arma abaixa como na recarga, o braço vem da direita, bate e sai, e a
-arma volta: 21 tics, 600 ms, com o golpe no sexto. É o `A_Punch` do DOOM, de 2 a 20.
+`CONFIG.punch`. A arma sai da tela, o braço vem da direita, bate e sai, e a arma volta: 22
+tics, 630 ms, com o golpe no sétimo. É o `A_Punch` do DOOM, de 2 a 20.
+
+- Uma coisa de cada vez: nunca há braço e arma juntos, ou seriam três mãos. Quanto a arma
+  desce sai do quadro que ela está mostrando (`height`, em `doom-weapon.js`), porque o da mão
+  na telha da espingarda tem o dobro da altura do dela parada. `_mira_soco_maos.js` mede.
 
 - Quem está com o dedo no gatilho não precisa soltar: o tiro para e continua sozinho.
 - A recarga segue por baixo do soco. Só a BFG carregando sai antes, para não perder o tiro.

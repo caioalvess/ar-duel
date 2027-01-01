@@ -2,9 +2,9 @@
 //
 // It is not one of the weapon's states. The gun may be loading, turning its
 // barrels or closing its breech when it is time to hit something, and all of
-// that goes on under the arm; it just has to be out of the way. So this says
-// where the arm is and how far down that takes the gun, and `place` in
-// doom-weapon.js does the rest.
+// that goes on under the arm; it just has to be out of the way, all of it, for
+// as long as the arm is there. So this says where the arm is and how far down
+// that takes the gun, and `place` in doom-weapon.js does the rest.
 
 import { FIST, PIXEL_ASPECT, TIC_MS } from './arsenal.js';
 
@@ -44,7 +44,7 @@ export class Fist {
     return now - this.t0 < FIST.gun.home * TIC_MS;
   }
 
-  /** How far out of the way, 0 to 1. */
+  /** How far out of the way, 0 to 1: and 1 is off the screen. */
   drop(now) {
     if (!this.busy(now)) return 0;
     const t = (now - this.t0) / TIC_MS;
@@ -64,11 +64,12 @@ export class Fist {
 
   /** @param {object} weapon whose canvas, pictures and offsets these are */
   draw(ctx, weapon, now) {
-    let t = (now - this.t0) / TIC_MS;
-    const { states } = FIST;
+    const { states, gun } = FIST;
+    let t = (now - this.t0) / TIC_MS - gun.down;
+    if (t < 0) return;
     let i = 0;
     while (i < states.length && t >= states[i].tics) t -= states[i++].tics;
-    if (i >= states.length || t < 0) return;
+    if (i >= states.length) return;
     const { frame, tics, lands } = states[i];
     const box = weapon.box(frame);
     if (!box) return;
